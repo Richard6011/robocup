@@ -9,10 +9,10 @@
 
 #define ROS_UART_TX_POOL_COUNT 2U
 #define ROS_UART_TX_SLOT_PADDING \
-  ((32U - (UART_PROTOCOL_MAX_ENCODED_SIZE % 32U)) % 32U)
+  ((32U - (UART_PROTOCOL_MAX_FRAME_SIZE % 32U)) % 32U)
 
 typedef struct {
-  uint8_t data[UART_PROTOCOL_MAX_ENCODED_SIZE];
+  uint8_t data[UART_PROTOCOL_MAX_FRAME_SIZE];
   uint8_t padding[ROS_UART_TX_SLOT_PADDING];
 } RosUartTxSlot;
 

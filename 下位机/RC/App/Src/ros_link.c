@@ -22,9 +22,9 @@ static PendingMessage s_pending[PENDING_DEPTH];
 static size_t s_pending_read;
 static size_t s_pending_write;
 static size_t s_pending_count;
-static uint16_t s_tx_sequence;
 static uint32_t s_boot_id;
 static bool s_peer_compatible;
+static uint64_t s_last_rx_byte_us;
 static RosLinkStatistics s_statistics;
 
 static bool enqueue(uint8_t type, const uint8_t *payload, uint16_t length) {
@@ -43,12 +43,11 @@ static bool enqueue(uint8_t type, const uint8_t *payload, uint16_t length) {
 }
 
 static void enqueue_ack(const UartProtocolFrame *request, UartAckResult result) {
-  uint8_t payload[8];
+  uint8_t payload[6];
   RemoteControlSnapshot remote = RemoteControl_GetSnapshot();
-  UartProtocol_WriteU16(&payload[0], request->sequence);
-  payload[2] = request->message_type;
-  payload[3] = (uint8_t)result;
-  UartProtocol_WriteU32(&payload[4], remote.arm_token);
+  payload[0] = request->message_type;
+  payload[1] = (uint8_t)result;
+  UartProtocol_WriteU32(&payload[2], remote.arm_token);
   (void)enqueue(UART_MSG_ACK, payload, sizeof(payload));
 }
 
@@ -68,7 +67,7 @@ static void enqueue_hello(const UartProtocolFrame *request) {
   UartProtocol_WriteU32(&payload[8], s_boot_id);
   payload[12] = remote.config_valid ? 1U : 0U;
   payload[13] = (uint8_t)remote.state;
-  payload[14] = request->version;
+  payload[14] = request->payload[0];
   payload[15] = 0U;
   (void)enqueue(UART_MSG_HELLO_INFO, payload, sizeof(payload));
 }
@@ -76,20 +75,16 @@ static void enqueue_hello(const UartProtocolFrame *request) {
 static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) {
   UartAckResult result;
   if (frame->message_type == UART_MSG_HELLO_REQ) {
-    if (frame->payload_length != 0U) {
+    if (frame->payload_length != 1U) {
       enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
       return;
     }
-    s_peer_compatible = frame->version == UART_PROTOCOL_VERSION;
+    s_peer_compatible = frame->payload[0] == UART_PROTOCOL_VERSION;
     if (s_peer_compatible) CarApp_OnHello(received_us);
     else if (CarApp_GetState() != REMOTE_FAULT) CarApp_Disarm(received_us);
     enqueue_hello(frame);
     if (!s_peer_compatible)
       enqueue_ack(frame, UART_ACK_VERSION_MISMATCH);
-    return;
-  }
-  if (frame->version != UART_PROTOCOL_VERSION) {
-    enqueue_ack(frame, UART_ACK_VERSION_MISMATCH);
     return;
   }
   switch (frame->message_type) {
@@ -120,11 +115,11 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       command.linear_x_mps = UartProtocol_ReadFloat(&frame->payload[4]);
       command.angular_z_radps = UartProtocol_ReadFloat(&frame->payload[8]);
       command.received_us = received_us;
-      command.sequence = frame->sequence;
       result = CarApp_AcceptCommand(&command);
       if ((result == UART_ACK_BAD_PAYLOAD) &&
           (!isfinite(command.linear_x_mps) || !isfinite(command.angular_z_radps))) {
-        CarApp_EnterFault(FAULT_INVALID_COMMAND, (uint32_t)(received_us / 1000ULL), frame->sequence);
+        CarApp_EnterFault(FAULT_INVALID_COMMAND, (uint32_t)(received_us / 1000ULL),
+                          frame->message_type);
       }
       /* High-rate commands are only acknowledged on errors. */
       if (result != UART_ACK_OK) enqueue_ack(frame, result);
@@ -151,13 +146,17 @@ void RosLink_Init(uint32_t boot_id) {
   memset(s_pending, 0, sizeof(s_pending));
   memset(&s_statistics, 0, sizeof(s_statistics));
   s_pending_read = s_pending_write = s_pending_count = 0U;
-  s_tx_sequence = 0U;
   s_boot_id = boot_id;
   s_peer_compatible = false;
+  s_last_rx_byte_us = 0U;
 }
 
 void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
   UartProtocolFrame frame;
+  if ((s_last_rx_byte_us != 0U) &&
+      ((received_us - s_last_rx_byte_us) > CAR_PROTOCOL_INTERBYTE_TIMEOUT_US))
+    UartProtocolDecoder_ResetFrame(&s_decoder);
+  s_last_rx_byte_us = received_us;
   UartDecodeResult result = UartProtocolDecoder_Push(&s_decoder, byte, &frame);
   if (result == UART_DECODE_FRAME) process_frame(&frame, received_us);
   s_statistics.crc_errors = s_decoder.crc_errors;
@@ -170,12 +169,11 @@ static bool encode_message(uint8_t type, const uint8_t *payload, uint16_t payloa
                            size_t *length) {
   UartProtocolFrame frame;
   size_t result;
+  (void)now_us;
+  if (payload_length > UART_PROTOCOL_MAX_PAYLOAD) return false;
   memset(&frame, 0, sizeof(frame));
-  frame.version = UART_PROTOCOL_VERSION;
   frame.message_type = type;
-  frame.sequence = s_tx_sequence++;
-  frame.timestamp_us = now_us;
-  frame.payload_length = payload_length;
+  frame.payload_length = (uint8_t)payload_length;
   if (payload_length != 0U) memcpy(frame.payload, payload, payload_length);
   result = UartProtocol_Encode(&frame, encoded, capacity);
   if (length != 0) *length = result;

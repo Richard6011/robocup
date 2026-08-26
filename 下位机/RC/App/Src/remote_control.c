@@ -6,7 +6,6 @@
 #include "car_config.h"
 
 static RemoteControlSnapshot s_remote;
-static bool s_has_command_sequence;
 static uint32_t s_arm_generation;
 
 static float absolute(float value) { return value < 0.0F ? -value : value; }
@@ -17,7 +16,6 @@ void RemoteControl_Init(uint32_t boot_id, bool config_valid, uint64_t now_us) {
   s_remote.boot_id = boot_id;
   s_remote.config_valid = config_valid;
   s_remote.last_rx_us = now_us;
-  s_has_command_sequence = false;
   s_arm_generation = 0U;
 }
 
@@ -46,7 +44,6 @@ bool RemoteControl_ConfirmArm(uint64_t now_us) {
   s_remote.arm_token = mixed != 0U ? mixed : 1U;
   s_remote.state = REMOTE_ARMED;
   s_remote.last_command_us = now_us;
-  s_has_command_sequence = false;
   return true;
 }
 
@@ -56,7 +53,6 @@ void RemoteControl_Disarm(uint64_t now_us) {
   s_remote.last_rx_us = now_us;
   s_remote.last_command_us = 0U;
   s_remote.command_saturated = false;
-  s_has_command_sequence = false;
 }
 
 UartAckResult RemoteControl_AcceptCommand(const RemoteVelocityCommand *command,
@@ -69,8 +65,6 @@ UartAckResult RemoteControl_AcceptCommand(const RemoteVelocityCommand *command,
   if (command->arm_token != s_remote.arm_token) return UART_ACK_BAD_TOKEN;
   if (!isfinite(command->linear_x_mps) || !isfinite(command->angular_z_radps))
     return UART_ACK_BAD_PAYLOAD;
-  if (s_has_command_sequence && ((int16_t)(command->sequence - s_remote.last_command_sequence) <= 0))
-    return UART_ACK_BUSY;
   linear = command->linear_x_mps;
   angular = command->angular_z_radps;
   s_remote.command_saturated = false;
@@ -96,8 +90,6 @@ UartAckResult RemoteControl_AcceptCommand(const RemoteVelocityCommand *command,
     s_remote.command_saturated = true;
   }
   s_remote.last_command_us = command->received_us;
-  s_remote.last_command_sequence = command->sequence;
-  s_has_command_sequence = true;
   return UART_ACK_OK;
 }
 
@@ -127,7 +119,6 @@ void RemoteControl_ClearFault(uint64_t now_us) {
   s_remote.state = REMOTE_DISARMED;
   s_remote.last_rx_us = now_us;
   s_remote.arm_token = 0U;
-  s_has_command_sequence = false;
 }
 
 void RemoteControl_SetConfigValid(bool valid) { s_remote.config_valid = valid; }

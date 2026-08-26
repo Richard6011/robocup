@@ -278,7 +278,7 @@ static void DisplayTask(void *argument) {
 }
 
 static void CommTxTask(void *argument) {
-  uint8_t encoded[UART_PROTOCOL_MAX_ENCODED_SIZE];
+  uint8_t encoded[UART_PROTOCOL_MAX_FRAME_SIZE];
   uint64_t last_status = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
   uint64_t last_fault = 0U;
   FaultCode last_fault_code = FAULT_NONE;

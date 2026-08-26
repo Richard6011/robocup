@@ -14,7 +14,6 @@ typedef struct {
   uint64_t last_rx_us;
   uint64_t last_command_us;
   uint64_t arm_deadline_us;
-  uint16_t last_command_sequence;
   bool command_saturated;
   bool config_valid;
 } RemoteControlSnapshot;

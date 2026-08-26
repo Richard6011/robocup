@@ -30,7 +30,6 @@ typedef struct {
   float linear_x_mps;
   float angular_z_radps;
   uint64_t received_us;
-  uint16_t sequence;
 } RemoteVelocityCommand;
 
 enum {

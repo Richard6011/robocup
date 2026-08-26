@@ -12,7 +12,7 @@
 |---|---|---|
 | FreeRTOS任务与heartbeat | 已实现 | PA1低电平点亮，每500ms翻转 |
 | USART3二进制通信 | 已实现 | PD8 TX、PD9 RX、921600 8N1、DMA循环RX |
-| COBS/CRC32C协议 | 已实现 | 包含HELLO、ARM、速度、时间同步和状态上报 |
+| 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
 | 远程安全状态机 | 已实现 | K2物理确认、token、250ms命令超时停车 |
 | 双轮PID与AT8236抽象 | 已实现 | 具体PWM/方向引脚尚未绑定 |
 | 编码器与融合里程计 | 已实现 | 编码器引脚和机械参数尚未绑定 |
@@ -30,7 +30,7 @@ ROS 2/Nav2/遥控节点
         │  /cmd_vel: linear.x, angular.z
         ▼
 RK3588串口桥接节点（本仓库不实现）
-        │  COBS + CRC32C，921600 8N1
+        │  55 AA帧头 + CRC8，921600 8N1
         ▼
 STM32H743
   ├─ 通信会话、ARM和超时停车
@@ -127,7 +127,7 @@ cmake --build build/Debug-ros
 
 ## 便携测试
 
-`Tests/test_algorithms.c`覆盖AT8236、PID、按键、循迹计算、COBS、CRC32C、远程状态机、差速里程计和IMU估算。示例：
+`Tests/test_algorithms.c`覆盖AT8236、PID、按键、循迹计算、UART帧解析、CRC8、远程状态机、差速里程计和IMU估算。示例：
 
 ```powershell
 gcc -std=c11 -Wall -Wextra -Werror `

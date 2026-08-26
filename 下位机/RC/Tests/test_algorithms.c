@@ -153,60 +153,56 @@ static void test_runtime_calibration(void) {
 
 static void test_uart_protocol(void) {
   static const uint8_t check[] = "123456789";
-  uint8_t raw[] = {0x11U, 0x00U, 0x22U, 0x00U, 0x33U};
-  uint8_t cobs[16];
   uint8_t decoded[16];
-  uint8_t encoded[UART_PROTOCOL_MAX_ENCODED_SIZE];
+  uint8_t encoded[UART_PROTOCOL_MAX_FRAME_SIZE];
   UartProtocolFrame frame = {0};
   UartProtocolFrame received;
   UartProtocolDecoder decoder;
   size_t length, i;
 
-  assert(UartProtocol_Crc32c(check, sizeof(check) - 1U) == 0xE3069283UL);
+  assert(UartProtocol_Crc8(check, sizeof(check) - 1U) == 0xF4U);
   UartProtocol_WriteU32(decoded, 0x78563412UL);
   assert(decoded[0] == 0x12U && decoded[1] == 0x34U &&
          decoded[2] == 0x56U && decoded[3] == 0x78U);
-  length = UartProtocol_CobsEncode(raw, sizeof(raw), cobs, sizeof(cobs));
-  assert(length != 0U);
-  assert(UartProtocol_CobsDecode(cobs, length, decoded, sizeof(decoded)) == sizeof(raw));
-  assert(memcmp(raw, decoded, sizeof(raw)) == 0);
 
-  frame.version = UART_PROTOCOL_VERSION;
   frame.message_type = UART_MSG_CMD_VEL;
-  frame.sequence = 42U;
-  frame.timestamp_us = 123456U;
   frame.payload_length = 12U;
   UartProtocol_WriteU32(&frame.payload[0], 0x12345678UL);
   UartProtocol_WriteFloat(&frame.payload[4], 0.5F);
   UartProtocol_WriteFloat(&frame.payload[8], -1.0F);
   length = UartProtocol_Encode(&frame, encoded, sizeof(encoded));
-  assert(length != 0U && encoded[length - 1U] == 0U);
+  assert(length == 17U);
+  assert(encoded[0] == 0x55U && encoded[1] == 0xAAU);
+  assert(encoded[2] == UART_MSG_CMD_VEL && encoded[3] == 12U);
   UartProtocolDecoder_Init(&decoder);
   for (i = 0U; i < length - 1U; ++i)
     assert(UartProtocolDecoder_Push(&decoder, encoded[i], &received) == UART_DECODE_NONE);
-  assert(UartProtocolDecoder_Push(&decoder, 0U, &received) == UART_DECODE_FRAME);
-  assert(received.sequence == 42U && received.payload_length == 12U);
+  assert(UartProtocolDecoder_Push(&decoder, encoded[length - 1U], &received) ==
+         UART_DECODE_FRAME);
+  assert(received.payload_length == 12U);
   assert(UartProtocol_ReadU32(received.payload) == 0x12345678UL);
   assert(UartProtocol_ReadFloat(&received.payload[4]) == 0.5F);
 
-  encoded[3] ^= 0x55U;
+  encoded[length - 1U] ^= 0x55U;
   UartProtocolDecoder_Init(&decoder);
   for (i = 0U; i < length; ++i) (void)UartProtocolDecoder_Push(&decoder, encoded[i], &received);
-  assert(decoder.crc_errors + decoder.format_errors > 0U);
+  assert(decoder.crc_errors == 1U);
 
-  /* An oversized damaged frame is discarded through its delimiter, then the
-     following valid frame must decode normally. */
+  /* Invalid length is rejected, then scanning resumes at the next 55 AA. */
   UartProtocolDecoder_Init(&decoder);
-  for (i = 0U; i <= UART_PROTOCOL_MAX_ENCODED_SIZE; ++i)
-    (void)UartProtocolDecoder_Push(&decoder, 0x55U, &received);
+  assert(UartProtocolDecoder_Push(&decoder, 0x55U, &received) == UART_DECODE_NONE);
+  assert(UartProtocolDecoder_Push(&decoder, 0xAAU, &received) == UART_DECODE_NONE);
+  assert(UartProtocolDecoder_Push(&decoder, UART_MSG_CMD_VEL, &received) == UART_DECODE_NONE);
+  assert(UartProtocolDecoder_Push(&decoder, 200U, &received) == UART_DECODE_OVERFLOW);
   assert(decoder.overflow_errors == 1U);
-  assert(UartProtocolDecoder_Push(&decoder, 0U, &received) == UART_DECODE_NONE);
   frame.message_type = UART_MSG_HELLO_REQ;
-  frame.payload_length = 0U;
+  frame.payload_length = 1U;
+  frame.payload[0] = UART_PROTOCOL_VERSION;
   length = UartProtocol_Encode(&frame, encoded, sizeof(encoded));
   for (i = 0U; i + 1U < length; ++i)
     assert(UartProtocolDecoder_Push(&decoder, encoded[i], &received) == UART_DECODE_NONE);
-  assert(UartProtocolDecoder_Push(&decoder, 0U, &received) == UART_DECODE_FRAME);
+  assert(UartProtocolDecoder_Push(&decoder, encoded[length - 1U], &received) ==
+         UART_DECODE_FRAME);
   assert(received.message_type == UART_MSG_HELLO_REQ);
 
   /* Two frames can be received back-to-back in one DMA chunk. */
@@ -236,10 +232,8 @@ static void test_remote_control(void) {
   command.linear_x_mps = 0.5F;
   command.angular_z_radps = 1.0F;
   command.received_us = 4000U;
-  command.sequence = 1U;
   assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_OK);
   assert(target.left_mps < target.right_mps);
-  command.sequence = 2U;
   command.linear_x_mps = 2.0F;
   command.angular_z_radps = 2.0F;
   command.received_us = 5000U;
@@ -247,7 +241,6 @@ static void test_remote_control(void) {
   assert(target.left_mps > 0.0F && target.right_mps <= 1.0F);
   /* v/w was scaled by one common factor, so wheel ratio is unchanged. */
   assert(fabsf((target.left_mps / target.right_mps) - (1.6F / 2.4F)) < 0.001F);
-  command.sequence = 3U;
   command.linear_x_mps = NAN;
   assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_BAD_PAYLOAD);
   command.linear_x_mps = 0.0F;
