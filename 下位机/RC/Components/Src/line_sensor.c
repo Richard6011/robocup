@@ -1,3 +1,4 @@
+/* 8 路循迹算法保留在组件层，当前 ROS 运行模式不创建 LineTask。 */
 #include "line_sensor.h"
 
 #include <limits.h>
@@ -5,6 +6,7 @@
 
 static const int16_t k_weights[CAR_LINE_CHANNEL_COUNT] = {
     -3500, -2500, -1500, -500, 500, 1500, 2500, 3500};
+/* 权重从车头朝前观察时按左到右排列，中心目标位置为 0。 */
 
 static LineCalibration s_calibration;
 static LineCalibrationState s_calibration_state;
@@ -19,6 +21,7 @@ static uint16_t normalize(uint16_t raw, uint16_t minimum, uint16_t maximum,
   uint32_t value;
   uint32_t span;
 
+  /* 标定范围无效时返回零，调用者随后会将本帧视为无效。 */
   if (maximum <= minimum) {
     return 0U;
   }
@@ -28,6 +31,7 @@ static uint16_t normalize(uint16_t raw, uint16_t minimum, uint16_t maximum,
     raw = maximum;
   }
   span = (uint32_t)maximum - minimum;
+  /* 先裁剪到标定范围，再映射到统一的 0~1000 强度。 */
   value = (((uint32_t)raw - minimum) * 1000U) / span;
   if (!dark_is_high) {
     value = 1000U - value;
@@ -52,6 +56,7 @@ void LineSensor_Init(bool dark_is_high) {
 void LineSensor_StartCalibration(uint32_t now_ms) {
   size_t i;
 
+  /* 标定期间旧参数立即失效，防止半成品参数被使用。 */
   s_calibration.valid = false;
   for (i = 0U; i < CAR_LINE_CHANNEL_COUNT; ++i) {
     s_calibration.minimum[i] = UINT16_MAX;
@@ -78,6 +83,7 @@ void LineSensor_Service(uint32_t now_ms) {
 static void finish_calibration(void) {
   size_t i;
 
+  /* 每路动态范围都必须达到最小阈值，否则整组标定失败。 */
   s_calibration.valid = true;
   for (i = 0U; i < CAR_LINE_CHANNEL_COUNT; ++i) {
     if (((uint32_t)s_calibration.maximum[i] - s_calibration.minimum[i]) <
@@ -133,6 +139,7 @@ bool LineSensor_Compute(const uint16_t raw[CAR_LINE_CHANNEL_COUNT],
     return true;
   }
 
+  /* 加权质心给出线相对传感器阵列中心的位置。 */
   tracking->position = (int16_t)(weighted_sum / (int32_t)signal_sum);
   tracking->error = (int16_t)(-tracking->position);
   tracking->state = (active_count == CAR_LINE_CHANNEL_COUNT)

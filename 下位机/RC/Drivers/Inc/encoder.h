@@ -1,3 +1,4 @@
+/* 编码器计数、速度和累计距离接口。 */
 #ifndef ENCODER_H
 #define ENCODER_H
 

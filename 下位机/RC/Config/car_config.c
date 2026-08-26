@@ -1,6 +1,6 @@
 #include "car_config.h"
 
-/* Zero values intentionally prevent remote arming until the chassis is measured. */
+/* 机械参数未实测前保持为零，配置检查会拒绝远程 ARM，防止误动车辆。 */
 const ChassisConfig g_chassis_config = {
     .wheel_diameter_m = 0.0F,
     .wheel_base_m = 0.0F,

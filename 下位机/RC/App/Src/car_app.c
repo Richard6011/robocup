@@ -1,3 +1,4 @@
+/* 整车应用入口：串联按键、故障、远程命令和电机安全停止。 */
 #include "car_app.h"
 
 #include <string.h>
@@ -16,6 +17,7 @@ typedef struct {
 static CarAppContext s_app;
 
 static bool chassis_config_valid(void) {
+  /* 参数未补齐时仍允许通信和显示，但禁止 ARM。 */
   return (CAR_HW_MOTOR_BOUND != 0) && (CAR_HW_ENCODER_BOUND != 0) &&
          (g_chassis_config.encoder_ppr > 0U) &&
          (g_chassis_config.gear_ratio > 0.0F) &&
@@ -44,8 +46,9 @@ void CarApp_HandleKey(const KeyEvent *event, uint64_t now_us) {
   RemoteControlState state;
   if ((event == 0) || (event->key != KEY_ID_K2)) return;
   state = CarApp_GetState();
-  if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_ARM_PENDING)) {
-    (void)RemoteControl_ConfirmArm(now_us);
+  /* K2 是独立的硬件安全入口，优先级高于普通串口命令。 */
+  if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_DISABLED)) {
+    RemoteControl_Enable(now_us);
   } else if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_ARMED)) {
     MotorControl_Stop();
     RemoteControl_Disarm(now_us);
@@ -79,7 +82,7 @@ UartAckResult CarApp_AcceptCommand(const RemoteVelocityCommand *command) {
 UartAckResult CarApp_ResetOdometry(uint64_t now_us) {
   RemoteControlSnapshot remote = RemoteControl_GetSnapshot();
   (void)now_us;
-  if ((remote.state != REMOTE_DISARMED) && (remote.state != REMOTE_DISCONNECTED))
+  if ((remote.state != REMOTE_DISABLED) && (remote.state != REMOTE_READY))
     return UART_ACK_DENIED_STATE;
   Encoder_ResetDistance();
   OdometryEstimator_Reset();

@@ -4,6 +4,7 @@ static const At8236Io *s_io;
 static At8236StopMode s_stop_mode;
 
 static uint16_t magnitude(int16_t value) {
+  /* 驱动层只接受 0~1000 千分比，方向由输入通道决定。 */
   int32_t wide = value;
   if (wide < 0) {
     wide = -wide;
@@ -18,12 +19,14 @@ static bool apply_channel(At8236Channel channel, int16_t command) {
   if ((s_io == 0) || (s_io->set_inputs == 0)) {
     return false;
   }
+  /* 正负号映射为 IN1/IN2 的互补 PWM。 */
   if (command > 0) {
     return s_io->set_inputs(channel, magnitude(command), 0U);
   }
   if (command < 0) {
     return s_io->set_inputs(channel, 0U, magnitude(command));
   }
+  /* 零命令依据配置选择刹车或滑行。 */
   if (s_stop_mode == AT8236_STOP_BRAKE) {
     return s_io->set_inputs(channel, 1000U, 1000U);
   }
@@ -33,6 +36,7 @@ static bool apply_channel(At8236Channel channel, int16_t command) {
 static bool apply_output(WheelPwm output) {
   bool left_ok = apply_channel(AT8236_CHANNEL_LEFT, output.left);
   bool right_ok = apply_channel(AT8236_CHANNEL_RIGHT, output.right);
+  /* 只有两路输入都成功且存在非零输出时才打开驱动使能。 */
   if (left_ok && right_ok && ((output.left != 0) || (output.right != 0)) &&
       (s_io != 0) && (s_io->set_enabled != 0)) {
     s_io->set_enabled(true);

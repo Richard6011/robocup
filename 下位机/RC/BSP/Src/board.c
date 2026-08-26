@@ -1,3 +1,4 @@
+/* 固定板级 GPIO 逻辑：LED 低电平有效，按键低电平表示按下。 */
 #include "board.h"
 
 #include "main.h"

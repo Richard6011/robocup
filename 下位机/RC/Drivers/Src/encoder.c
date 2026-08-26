@@ -1,3 +1,4 @@
+/* 编码器采样和累计计数，使用无符号差值兼容定时器回绕。 */
 #include "encoder.h"
 
 #include <math.h>
@@ -42,19 +43,21 @@ bool Encoder_Update(float dt_s) {
     return false;
   }
   if (!s_has_previous) {
+    /* 首次读取建立计数基准，避免把上电瞬间计数当成运动增量。 */
     s_previous_left = left;
     s_previous_right = right;
     s_has_previous = true;
     return true;
   }
 
-  /* Unsigned subtraction gives defined modulo-2^32 timer wrap behaviour. */
+  /* 无符号减法利用 C 的模运算特性处理 32 位计数器回绕。 */
   delta_left = (int32_t)((uint32_t)left - (uint32_t)s_previous_left);
   delta_right = (int32_t)((uint32_t)right - (uint32_t)s_previous_right);
   s_previous_left = left;
   s_previous_right = right;
   meters_per_count = (3.14159265359F * s_config->wheel_diameter_m) /
                      ((float)s_config->encoder_ppr * s_config->gear_ratio);
+  /* 轮周长 / (编码器 PPR × 减速比) 得到每个计数对应的车轮距离。 */
   s_left_distance += (float)(delta_left * s_config->left_direction) * meters_per_count;
   s_right_distance += (float)(delta_right * s_config->right_direction) * meters_per_count;
   s_left_counts += (int64_t)delta_left * s_config->left_direction;

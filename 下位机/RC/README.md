@@ -1,5 +1,7 @@
 # 侦查机器人下位机
 
+当前版本：`v1.2.4`
+
 本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
 上位机使用RK3588并运行Ubuntu 22.04与ROS 2 Humble，负责视觉感知、任务决策、导航和道路/嫌疑人/物体/涵洞/障碍物识别。下位机不运行ROS或micro-ROS，而是通过稳定的二进制UART协议接收车体速度并回传里程计、IMU和诊断状态。
@@ -13,7 +15,7 @@
 | FreeRTOS任务与heartbeat | 已实现 | PA1低电平点亮，每500ms翻转 |
 | USART3二进制通信 | 已实现 | PD8 TX、PD9 RX、921600 8N1、DMA循环RX |
 | 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
-| 远程安全状态机 | 已实现 | K2物理确认、token、250ms命令超时停车 |
+| 远程安全状态机 | 已实现 | K2物理使能、READY/ARMED状态和250ms命令超时停车 |
 | 双轮PID与AT8236抽象 | 已实现 | 具体PWM/方向引脚尚未绑定 |
 | 编码器与融合里程计 | 已实现 | 编码器引脚和机械参数尚未绑定 |
 | ICM42688及姿态估算 | 驱动和算法已实现 | SPI、CS和安装方向尚未绑定 |
@@ -22,6 +24,29 @@
 | 喇叭、UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
 
 因为电机、编码器和底盘机械参数仍为无效占位值，当前固件会在`HELLO_INFO`中报告`config_valid=0`并拒绝ARM。这是预期的安全行为。
+
+远程控制状态为`DISABLED`、`READY`、`ARMED`和`FAULT`四态。上电默认`DISABLED`；K2短按一次进入`READY`；上位机在`READY`状态发送`ARM_REQUEST`后直接进入`ARMED`；ARMED状态下K2短按或串口`DISARM`回到`READY`。
+
+## UART协议速览
+
+当前UART帧为：
+
+```text
+55 AA | TYPE(1B) | LENGTH(1B) | PAYLOAD(NB) | CRC8(1B)
+```
+
+- `LENGTH`只计算Payload，当前最大为128字节。
+- CRC采用CRC-8/ATM，计算范围为`TYPE + LENGTH + PAYLOAD`。
+- 多字节整数和IEEE-754 `float32`均使用小端序。
+- 帧中不包含消息序号。
+- 没有序号时，ACK按请求消息类型匹配，上位机应串行执行管理请求。
+- K2物理使能、READY/ARMED状态和250ms命令看门狗提供运行安全保护。
+
+HELLO请求固定为：
+
+```text
+55 AA 01 01 01 79
+```
 
 ## 系统边界
 
@@ -63,7 +88,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | `FaultTask` | High | 事件 | 锁存故障并立即关闭电机 |
 | `ControlTask` | AboveNormal | 10ms | 编码器、里程计、PID和PWM |
 | `CommRxTask` | Normal | UART DMA通知 | 解帧、CRC和命令分发 |
-| `SupervisorTask` | Normal | 10ms | ARM窗口、按键和命令看门狗 |
+| `SupervisorTask` | Normal | 10ms | 状态管理、按键和命令看门狗 |
 | `ImuTask` | Normal | 5ms | ICM42688读取、校准和姿态估算 |
 | `KeyTask` | BelowNormal | 10ms | K1/K2消抖及物理停止 |
 | `DisplayTask` | BelowNormal | 100ms | OLED状态刷新 |
@@ -76,7 +101,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 |---|---|---|
 | PA1 | LED0 | 低电平有效，上电先输出高 |
 | PE3 | K1 | 上拉输入，按下为低，本版不触发运动 |
-| PC5 | K2 | 上拉输入，ARM确认/立即停止/故障恢复 |
+| PC5 | K2 | 上拉输入，物理使能/立即停止/故障恢复 |
 | PD8 | USART3_TX | 临时上位机控制串口 |
 | PD9 | USART3_RX | 临时上位机控制串口 |
 | PA13/PA14 | SWD | 保留 |
@@ -88,20 +113,21 @@ PD8/PD9是3.3V TTL电平，不得直接连接RS-232，也不得接入5V TX。通
 ## 安全状态机
 
 ```text
-BOOT -> DISCONNECTED -> DISARMED -> ARM_PENDING -> ARMED
-                         ^              |             |
-                         +----DISARM----+-------------+
-                                        |
-                                      FAULT
+BOOT -> DISABLED --K2短按--> READY --ARM_REQUEST--> ARMED
+   ^                              ^                  |
+   |                              |                  | K2短按/DISARM
+   |                              +------------------+
+   |                                                   |
+   +----------------------FAULT <---超时/故障----------+
 ```
 
-1. 上位机发送`HELLO_REQ`取得`boot_id`。
-2. 上位机发送包含该`boot_id`的`ARM_REQUEST`。
-3. OLED提示后，在10秒内短按K2确认。
-4. STM32生成`arm_token`并通过`SYSTEM_STATUS`上报。
-5. 上位机以50Hz发送带token的`CMD_VEL`，即使目标速度为零也必须重发。
+1. 上电后状态为`DISABLED`，电机关闭。
+2. 操作者短按K2进入`READY`。
+3. 上位机发送`HELLO_REQ`并取得`boot_id`。
+4. 上位机在`READY`状态发送包含该`boot_id`的`ARM_REQUEST`，成功后进入`ARMED`。
+5. 上位机以50Hz发送仅包含速度的`CMD_VEL`，即使目标速度为零也必须重发。
 6. 250ms没有有效命令时立即关闭电机并锁存`FAULT_COMM_TIMEOUT`。
-7. ARMED时按下K2会立即停止；故障源消失后长按K2 1.2秒清故障，之后必须重新ARM。
+7. ARMED时按下K2会立即停止并回到`READY`；故障源消失后长按K2 1.2秒清故障，之后必须重新K2使能和ARM。
 
 ## 编译
 
@@ -139,6 +165,16 @@ gcc -std=c11 -Wall -Wextra -Werror `
   App/Src/remote_control.c Components/Src/odometry_estimator.c `
   Components/Src/imu_estimator.c -lm -o Tests/test_algorithms_ros.exe
 ./Tests/test_algorithms_ros.exe
+```
+
+生成并核对协议黄金帧：
+
+```powershell
+gcc -std=c11 -Wall -Wextra -Werror `
+  -IComponents/Inc `
+  Tests/protocol_vectors.c Components/Src/uart_protocol.c `
+  -o Tests/protocol_vectors.exe
+./Tests/protocol_vectors.exe
 ```
 
 ## 首次上电与调试

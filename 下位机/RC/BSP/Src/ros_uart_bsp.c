@@ -1,3 +1,4 @@
+/* USART3 DMA 板级封装：ISR 只记录位置并通知任务，解析在线程中执行。 */
 #include "ros_uart_bsp.h"
 
 #include <string.h>
@@ -86,6 +87,7 @@ size_t RosUartBsp_Read(uint8_t *data, size_t capacity, bool *overflowed) {
 }
 
 bool RosUartBsp_WriteAsync(const uint8_t *data, size_t length) {
+  /* TX 使用静态缓冲池，避免 DMA 未完成时引用临时栈数据。 */
   uint32_t primask;
   uint8_t *tx_data;
   if ((data == 0) || (length == 0U) ||
