@@ -52,6 +52,7 @@ static uint64_t now_us(void) { return MonotonicTime_NowUs(); }
 
 static bool lock_app(void) {
   /* 所有会同时访问状态快照和电机目标的操作都必须限时加锁。 */
+  /* 20 tick 超时避免低优先级任务永久阻塞控制路径。 */
   return (s_app_mutex != 0) && (osMutexAcquire(s_app_mutex, 20U) == osOK);
 }
 
@@ -62,6 +63,7 @@ static void unlock_app(void) {
 void AppTasks_ReportFault(FaultCode code, uint32_t detail) {
   /* 故障上报同时触发硬件急停，避免等待 FaultTask 调度。 */
   FaultEvent event = {code, detail, now_ms()};
+  /* 先置急停标志并执行硬件急停，再尝试投递详细故障事件。 */
   s_emergency_stop = true;
   Motor_EmergencyStop();
   if ((s_fault_queue == 0) ||
@@ -75,6 +77,7 @@ static void FaultTask(void *argument) {
   (void)argument;
   for (;;) {
     if (s_fault_queue_overflow) {
+      /* 队列溢出本身也是故障，不能静默丢失。 */
       s_fault_queue_overflow = false;
       event.code = FAULT_QUEUE_OVERFLOW;
       event.detail = 0U;
@@ -84,6 +87,7 @@ static void FaultTask(void *argument) {
         unlock_app();
       } else s_fault_queue_overflow = true;
     }
+    /* 使用有限等待，保证任务仍可周期性处理队列溢出标志。 */
     if (osMessageQueueGet(s_fault_queue, &event, 0, 50U) == osOK) {
       if (lock_app()) {
         CarApp_EnterFault(event.code, event.timestamp_ms, event.detail);
@@ -100,6 +104,7 @@ static void ControlTask(void *argument) {
   bool overrun_reported = false;
   (void)argument;
   for (;;) {
+    /* started 用于检测本次控制执行是否已经超过一个周期。 */
     uint32_t started = now_ms();
     bool control_ok = true;
     WheelSpeed target = {0.0F, 0.0F};
@@ -153,6 +158,7 @@ static void ControlTask(void *argument) {
       AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, now_ms() - started);
       overrun_reported = true;
     }
+    /* 使用绝对下一次唤醒时间，避免任务运行时间造成周期漂移。 */
     next += CAR_CONTROL_PERIOD_MS;
     (void)osDelayUntil(next);
   }
@@ -166,6 +172,7 @@ static void SupervisorTask(void *argument) {
   for (;;) {
     next += CAR_SUPERVISOR_PERIOD_MS;
     if (lock_app()) {
+      /* 先处理按键，再检查通信看门狗，确保 K2 停止优先。 */
       while (osMessageQueueGet(s_key_queue, &event, 0, 0U) == osOK)
         CarApp_HandleKey(&event, now_us());
       CarApp_Step(now_us());
@@ -188,11 +195,15 @@ static void CommRxTask(void *argument) {
   for (;;) {
     bool overflowed = false;
     size_t length, i;
+    /* 线程标志只表示“有新数据”，实际字节从 DMA 环形缓冲读取。 */
     (void)osThreadFlagsWait(ROS_RX_FLAG, osFlagsWaitAny, 50U);
     do {
       length = RosUartBsp_Read(bytes, sizeof(bytes), &overflowed);
-      if (overflowed) AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW,
+      if (overflowed) {
+        /* DMA 环形缓冲溢出后，已丢失命令边界，必须进入安全故障。 */
+        AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW,
                                            RosUartBsp_RxOverflowCount());
+      }
       if ((length != 0U) && lock_app()) {
         uint64_t received = now_us();
         /* 同一批 DMA 数据使用同一接收时间，协议自身仍保持字节顺序。 */
@@ -216,6 +227,7 @@ static void ImuTask(void *argument) {
     next += CAR_IMU_PERIOD_MS;
 #if CAR_HW_IMU_BOUND
     if (!ICM42688_Read(&sample, now_ms())) {
+      /* 连续读取失败只降低 IMU 状态，编码器里程计仍可继续运行。 */
       ++failure_count;
       if (failure_count >= 5U && lock_app()) {
         ImuEstimator_SetAvailable(false);
@@ -249,6 +261,7 @@ static void KeyTask(void *argument) {
     bool k2_pressed;
     next += CAR_KEY_PERIOD_MS;
     k2_pressed = Board_KeyK2Pressed();
+    /* 这里独立检测 K2 电平，确保在队列延迟前先触发急停。 */
     if (k2_pressed && !armed_stop_latched && (CarApp_GetState() == REMOTE_ARMED)) {
       armed_stop_latched = true;
       s_emergency_stop = true;
@@ -307,10 +320,15 @@ static void CommTxTask(void *argument) {
     size_t length = 0U;
     bool built = false;
     if (RosUartBsp_TxBusy()) {
+      /* 上一帧尚未发送完时不覆盖 DMA 缓冲，等待 TX 完成通知。 */
       (void)osThreadFlagsWait(ROS_TX_FLAG, osFlagsWaitAny, 2U);
       continue;
     }
-    if (!lock_app()) { (void)osDelay(1U); continue; }
+    if (!lock_app()) {
+      /* 遥测不能长时间占用锁，获取失败时让出一个 tick。 */
+      (void)osDelay(1U);
+      continue;
+    }
     CarApp_GetSnapshot(&snapshot, current);
     if ((snapshot.fault.code != FAULT_NONE) &&
         ((snapshot.fault.code != last_fault_code) || (current - last_fault >= 1000000ULL))) {

@@ -17,6 +17,7 @@ void PID_Init(PidController *pid, float kp, float ki, float kd,
   if (pid == 0) {
     return;
   }
+  /* 参数集中复制到实例，运行时不再依赖调用者的临时配置结构。 */
   pid->kp = kp;
   pid->ki = ki;
   pid->kd = kd;
@@ -29,6 +30,7 @@ void PID_Reset(PidController *pid) {
   if (pid == 0) {
     return;
   }
+  /* 停车时必须清除积分，否则下一次启动可能产生瞬时大输出。 */
   pid->integral = 0.0F;
   pid->previous_error = 0.0F;
   pid->initialized = 0;

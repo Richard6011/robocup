@@ -42,12 +42,14 @@ static uint16_t normalize(uint16_t raw, uint16_t minimum, uint16_t maximum,
 void LineSensor_Init(bool dark_is_high) {
   size_t i;
 
+  /* 标定结果只放 RAM，上电必须重新标定。 */
   memset(&s_calibration, 0, sizeof(s_calibration));
   memset(&s_sample, 0, sizeof(s_sample));
   memset(&s_tracking, 0, sizeof(s_tracking));
   s_calibration.dark_is_high = dark_is_high;
   s_calibration_state = LINE_CAL_IDLE;
   s_tracking.state = LINE_STATE_INVALID;
+  /* 最小值初始化为最大整数，第一次采样即可正确更新。 */
   for (i = 0U; i < CAR_LINE_CHANNEL_COUNT; ++i) {
     s_calibration.minimum[i] = UINT16_MAX;
   }
@@ -57,11 +59,13 @@ void LineSensor_StartCalibration(uint32_t now_ms) {
   size_t i;
 
   /* 标定期间旧参数立即失效，防止半成品参数被使用。 */
+  /* 标定窗口开启后，旧参数立即失效，避免混用新旧范围。 */
   s_calibration.valid = false;
   for (i = 0U; i < CAR_LINE_CHANNEL_COUNT; ++i) {
     s_calibration.minimum[i] = UINT16_MAX;
     s_calibration.maximum[i] = 0U;
   }
+  /* 所有通道的最小/最大值将在接下来的窗口内独立统计。 */
   s_calibration_started_ms = now_ms;
   s_calibration_state = LINE_CAL_CAPTURING;
 }
@@ -84,10 +88,12 @@ static void finish_calibration(void) {
   size_t i;
 
   /* 每路动态范围都必须达到最小阈值，否则整组标定失败。 */
+  /* 先假设成功，再逐通道检查动态范围。 */
   s_calibration.valid = true;
   for (i = 0U; i < CAR_LINE_CHANNEL_COUNT; ++i) {
     if (((uint32_t)s_calibration.maximum[i] - s_calibration.minimum[i]) <
         CAR_LINE_CALIBRATION_MIN_SPAN) {
+      /* 任一路信号变化不足，整组标定失败而不是局部使用。 */
       s_calibration.valid = false;
       break;
     }
@@ -114,6 +120,7 @@ bool LineSensor_Compute(const uint16_t raw[CAR_LINE_CHANNEL_COUNT],
   sample->timestamp_ms = now_ms;
 
   if (!calibration->valid) {
+    /* 未完成标定时输出 INVALID，禁止循迹控制使用。 */
     tracking->state = LINE_STATE_INVALID;
     return false;
   }
@@ -124,6 +131,7 @@ bool LineSensor_Compute(const uint16_t raw[CAR_LINE_CHANNEL_COUNT],
     normalized = normalize(raw[i], calibration->minimum[i], calibration->maximum[i],
                            calibration->dark_is_high);
     sample->normalized[i] = normalized;
+    /* signal_sum 用于判断丢线，weighted_sum 用于计算线的位置。 */
     signal_sum += normalized;
     weighted_sum += (int32_t)normalized * k_weights[i];
     if (normalized >= CAR_LINE_ACTIVE_THRESHOLD) {
@@ -135,6 +143,7 @@ bool LineSensor_Compute(const uint16_t raw[CAR_LINE_CHANNEL_COUNT],
   tracking->confidence = (uint16_t)((signal_sum * 1000U) /
                                     (CAR_LINE_CHANNEL_COUNT * 1000U));
   if (signal_sum < CAR_LINE_MIN_SIGNAL_SUM) {
+    /* 所有通道总信号过低，认为传感器没有看到有效黑线。 */
     tracking->state = LINE_STATE_LOST;
     return true;
   }
@@ -142,6 +151,7 @@ bool LineSensor_Compute(const uint16_t raw[CAR_LINE_CHANNEL_COUNT],
   /* 加权质心给出线相对传感器阵列中心的位置。 */
   tracking->position = (int16_t)(weighted_sum / (int32_t)signal_sum);
   tracking->error = (int16_t)(-tracking->position);
+  /* 全通道激活作为交叉线候选，其余有效情况为普通循迹。 */
   tracking->state = (active_count == CAR_LINE_CHANNEL_COUNT)
                         ? LINE_STATE_INTERSECTION
                         : LINE_STATE_NORMAL;
@@ -156,6 +166,7 @@ void LineSensor_FeedRaw(const uint16_t raw[CAR_LINE_CHANNEL_COUNT], uint32_t now
   }
 
   if (s_calibration_state == LINE_CAL_CAPTURING) {
+    /* 标定阶段只更新极值，不提前输出成功标志。 */
     for (i = 0U; i < CAR_LINE_CHANNEL_COUNT; ++i) {
       if (raw[i] < s_calibration.minimum[i]) {
         s_calibration.minimum[i] = raw[i];

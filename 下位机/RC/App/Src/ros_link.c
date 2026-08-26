@@ -13,7 +13,7 @@
 #define PENDING_DEPTH 8U
 #define FW_VERSION_MAJOR 1U
 #define FW_VERSION_MINOR 2U
-#define FW_VERSION_PATCH 4U
+#define FW_VERSION_PATCH 5U
 
 typedef struct {
   uint8_t type;

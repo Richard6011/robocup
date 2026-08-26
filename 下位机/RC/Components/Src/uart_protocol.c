@@ -11,8 +11,13 @@ static uint8_t crc8_update(uint8_t crc, uint8_t data) {
   crc ^= data;
   /* CRC-8/ATM：多项式 0x07，MSB first，无输入/输出反射。 */
   for (bit = 0U; bit < 8U; ++bit) {
-    if ((crc & 0x80U) != 0U) crc = (uint8_t)((uint8_t)(crc << 1U) ^ 0x07U);
-    else crc = (uint8_t)(crc << 1U);
+    if ((crc & 0x80U) != 0U) {
+      /* 最高位为 1 时左移后异或生成多项式。 */
+      crc = (uint8_t)((uint8_t)(crc << 1U) ^ 0x07U);
+    } else {
+      /* 最高位为 0 时只执行左移。 */
+      crc = (uint8_t)(crc << 1U);
+    }
   }
   return crc;
 }
@@ -20,7 +25,10 @@ static uint8_t crc8_update(uint8_t crc, uint8_t data) {
 uint8_t UartProtocol_Crc8(const uint8_t *data, size_t length) {
   uint8_t crc = 0U;
   size_t i;
-  if ((data == 0) && (length != 0U)) return 0U;
+  if ((data == 0) && (length != 0U)) {
+    /* 空指针只有在计算空数据时才允许。 */
+    return 0U;
+  }
   for (i = 0U; i < length; ++i) crc = crc8_update(crc, data[i]);
   return crc;
 }
@@ -30,9 +38,15 @@ size_t UartProtocol_Encode(const UartProtocolFrame *frame, uint8_t *output,
   /* 不直接发送 C 结构体，逐字段生成固定的线缆格式。 */
   size_t length;
   if ((frame == 0) || (output == 0) ||
-      (frame->payload_length > UART_PROTOCOL_MAX_PAYLOAD)) return 0U;
+      (frame->payload_length > UART_PROTOCOL_MAX_PAYLOAD)) {
+    /* 所有长度和指针检查必须在写入输出缓冲区之前完成。 */
+    return 0U;
+  }
   length = (size_t)frame->payload_length + UART_PROTOCOL_FRAME_OVERHEAD;
-  if (capacity < length) return 0U;
+  if (capacity < length) {
+    /* 调用者提供的发送缓冲区不足时，绝不能部分输出一帧。 */
+    return 0U;
+  }
   output[0] = UART_PROTOCOL_SYNC_1;
   output[1] = UART_PROTOCOL_SYNC_2;
   output[2] = frame->message_type;
@@ -47,12 +61,14 @@ size_t UartProtocol_Encode(const UartProtocolFrame *frame, uint8_t *output,
 
 void UartProtocolDecoder_Init(UartProtocolDecoder *decoder) {
   if (decoder != 0) {
+    /* 初始化时清零错误统计，便于每次启动建立新的诊断基线。 */
     memset(decoder, 0, sizeof(*decoder));
     decoder->state = UART_RX_WAIT_55;
   }
 }
 
 static void reset_decoder(UartProtocolDecoder *decoder) {
+  /* 只复位当前帧状态，错误统计由上层持续读取。 */
   decoder->state = UART_RX_WAIT_55;
   decoder->payload_index = 0U;
   decoder->running_crc = 0U;
@@ -69,19 +85,23 @@ UartDecodeResult UartProtocolDecoder_Push(UartProtocolDecoder *decoder,
   if ((decoder == 0) || (frame == 0)) return UART_DECODE_ERROR;
   switch (decoder->state) {
     case UART_RX_WAIT_55:
+      /* 空闲状态忽略所有非 55 字节噪声。 */
       if (byte == UART_PROTOCOL_SYNC_1) decoder->state = UART_RX_WAIT_AA;
       break;
     case UART_RX_WAIT_AA:
+      /* 连续的 55 保留为新的候选帧头，提高重新同步能力。 */
       /* 连续收到 55 时保留第二个 55，提升噪声后的重同步能力。 */
       if (byte == UART_PROTOCOL_SYNC_2) decoder->state = UART_RX_READ_TYPE;
       else if (byte != UART_PROTOCOL_SYNC_1) decoder->state = UART_RX_WAIT_55;
       break;
     case UART_RX_READ_TYPE:
+      /* TYPE 是 CRC 覆盖范围的第一个字节。 */
       decoder->working.message_type = byte;
       decoder->running_crc = crc8_update(0U, byte);
       decoder->state = UART_RX_READ_LENGTH;
       break;
     case UART_RX_READ_LENGTH:
+      /* 长度先进入 CRC，再检查是否超过本地缓冲区上限。 */
       decoder->working.payload_length = byte;
       decoder->running_crc = crc8_update(decoder->running_crc, byte);
       decoder->payload_index = 0U;
@@ -94,6 +114,7 @@ UartDecodeResult UartProtocolDecoder_Push(UartProtocolDecoder *decoder,
       decoder->state = byte == 0U ? UART_RX_READ_CRC : UART_RX_READ_PAYLOAD;
       break;
     case UART_RX_READ_PAYLOAD:
+      /* 严格按照 LENGTH 写入，不能因为 Payload 内出现 55 AA 而提前重帧。 */
       decoder->working.payload[decoder->payload_index++] = byte;
       decoder->running_crc = crc8_update(decoder->running_crc, byte);
       if (decoder->payload_index >= decoder->working.payload_length)
@@ -101,12 +122,14 @@ UartDecodeResult UartProtocolDecoder_Push(UartProtocolDecoder *decoder,
       break;
     case UART_RX_READ_CRC:
       if (byte != decoder->running_crc) {
+        /* CRC 错误帧被完整丢弃，不向应用层发送任何命令或 ACK。 */
         /* 坏帧绝不能分发给上层，也不根据坏帧生成 ACK。 */
         ++decoder->crc_errors;
         reset_decoder(decoder);
         if (byte == UART_PROTOCOL_SYNC_1) decoder->state = UART_RX_WAIT_AA;
         return UART_DECODE_ERROR;
       }
+      /* 只有 CRC 正确时才把工作帧复制给调用者。 */
       *frame = decoder->working;
       reset_decoder(decoder);
       return UART_DECODE_FRAME;
