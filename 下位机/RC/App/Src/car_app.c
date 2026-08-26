@@ -1,0 +1,117 @@
+#include "car_app.h"
+
+#include <string.h>
+
+#include "car_config.h"
+#include "encoder.h"
+#include "imu_estimator.h"
+#include "motor_control.h"
+#include "odometry_estimator.h"
+
+typedef struct {
+  uint64_t boot_us;
+  CarFaultReporter report_fault;
+} CarAppContext;
+
+static CarAppContext s_app;
+
+static bool chassis_config_valid(void) {
+  return (CAR_HW_MOTOR_BOUND != 0) && (CAR_HW_ENCODER_BOUND != 0) &&
+         (g_chassis_config.encoder_ppr > 0U) &&
+         (g_chassis_config.gear_ratio > 0.0F) &&
+         (g_chassis_config.wheel_diameter_m > 0.0F) &&
+         (g_chassis_config.wheel_base_m > 0.0F);
+}
+
+static void stop_and_report(FaultCode code, uint32_t detail) {
+  MotorControl_Stop();
+  RemoteControl_EnterFault();
+  if (s_app.report_fault != 0) s_app.report_fault(code, detail);
+}
+
+void CarApp_Init(CarFaultReporter reporter, uint32_t boot_id, uint64_t now_us) {
+  memset(&s_app, 0, sizeof(s_app));
+  s_app.boot_us = now_us;
+  s_app.report_fault = reporter;
+  FaultManager_Init();
+  MotorControl_Stop();
+  RemoteControl_Init(boot_id, chassis_config_valid(), now_us);
+  OdometryEstimator_Init(&g_chassis_config, CAR_ODOM_GYRO_WEIGHT);
+  ImuEstimator_Init(now_us);
+}
+
+void CarApp_HandleKey(const KeyEvent *event, uint64_t now_us) {
+  RemoteControlState state;
+  if ((event == 0) || (event->key != KEY_ID_K2)) return;
+  state = CarApp_GetState();
+  if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_ARM_PENDING)) {
+    (void)RemoteControl_ConfirmArm(now_us);
+  } else if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_ARMED)) {
+    MotorControl_Stop();
+    RemoteControl_Disarm(now_us);
+  } else if ((event->type == KEY_EVENT_LONG_PRESS) && (state == REMOTE_FAULT)) {
+    FaultManager_Clear();
+    MotorControl_Stop();
+    RemoteControl_ClearFault(now_us);
+  }
+}
+
+void CarApp_OnHello(uint64_t now_us) { RemoteControl_OnHello(now_us); }
+
+UartAckResult CarApp_RequestArm(uint32_t boot_id, uint64_t now_us) {
+  RemoteControl_SetConfigValid(chassis_config_valid());
+  if (FaultManager_IsActive()) return UART_ACK_DENIED_STATE;
+  return RemoteControl_RequestArm(boot_id, now_us);
+}
+
+void CarApp_Disarm(uint64_t now_us) {
+  MotorControl_Stop();
+  RemoteControl_Disarm(now_us);
+}
+
+UartAckResult CarApp_AcceptCommand(const RemoteVelocityCommand *command) {
+  WheelSpeed target = {0.0F, 0.0F};
+  UartAckResult result = RemoteControl_AcceptCommand(command, &g_chassis_config, &target);
+  if (result == UART_ACK_OK) MotorControl_SetTarget(target);
+  return result;
+}
+
+UartAckResult CarApp_ResetOdometry(uint64_t now_us) {
+  RemoteControlSnapshot remote = RemoteControl_GetSnapshot();
+  (void)now_us;
+  if ((remote.state != REMOTE_DISARMED) && (remote.state != REMOTE_DISCONNECTED))
+    return UART_ACK_DENIED_STATE;
+  Encoder_ResetDistance();
+  OdometryEstimator_Reset();
+  ImuEstimator_ResetIntegration();
+  return UART_ACK_OK;
+}
+
+void CarApp_Step(uint64_t now_us) {
+  if (RemoteControl_Service(now_us)) {
+    stop_and_report(FAULT_COMM_TIMEOUT, CAR_COMMAND_TIMEOUT_MS);
+  }
+}
+
+void CarApp_EnterFault(FaultCode code, uint32_t timestamp_ms, uint32_t detail) {
+  MotorControl_Stop();
+  RemoteControl_EnterFault();
+  (void)FaultManager_Latch(code, timestamp_ms, detail);
+}
+
+RemoteControlState CarApp_GetState(void) {
+  return RemoteControl_GetSnapshot().state;
+}
+
+void CarApp_GetSnapshot(CarAppSnapshot *snapshot, uint64_t now_us) {
+  if (snapshot == 0) return;
+  memset(snapshot, 0, sizeof(*snapshot));
+  snapshot->remote = RemoteControl_GetSnapshot();
+  snapshot->target_speed = MotorControl_GetTarget();
+  snapshot->measured_speed = MotorControl_GetMeasured();
+  snapshot->odometry = OdometryEstimator_Get();
+  snapshot->imu = ImuEstimator_GetState();
+  snapshot->imu_debug = ImuEstimator_GetDebug();
+  snapshot->fault = FaultManager_Get();
+  snapshot->uptime_ms = (uint32_t)((now_us - s_app.boot_us) / 1000ULL);
+}

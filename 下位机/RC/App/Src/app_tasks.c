@@ -1,0 +1,385 @@
+#include "app_tasks.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "FreeRTOS.h"
+#include "board.h"
+#include "car_app.h"
+#include "car_config.h"
+#include "cmsis_os2.h"
+#include "encoder.h"
+#include "fault_manager.h"
+#include "icm42688.h"
+#include "imu_estimator.h"
+#include "key_debounce.h"
+#include "main.h"
+#include "monotonic_time.h"
+#include "motor.h"
+#include "motor_control.h"
+#include "odometry_estimator.h"
+#include "peripherals_bsp.h"
+#include "remote_control.h"
+#include "ros_link.h"
+#include "ros_uart_bsp.h"
+#include "ssd1306.h"
+#include "task.h"
+
+#define ROS_RX_FLAG (1UL << 0)
+#define ROS_TX_FLAG (1UL << 1)
+
+typedef struct {
+  FaultCode code;
+  uint32_t detail;
+  uint32_t timestamp_ms;
+} FaultEvent;
+
+static osMessageQueueId_t s_key_queue;
+static osMessageQueueId_t s_fault_queue;
+static osMutexId_t s_app_mutex;
+static osThreadId_t s_comm_rx_task;
+static osThreadId_t s_comm_tx_task;
+static volatile bool s_fault_queue_overflow;
+static volatile bool s_emergency_stop;
+
+static uint32_t now_ms(void) { return osKernelGetTickCount(); }
+static uint64_t now_us(void) { return MonotonicTime_NowUs(); }
+
+static bool lock_app(void) {
+  return (s_app_mutex != 0) && (osMutexAcquire(s_app_mutex, 20U) == osOK);
+}
+
+static void unlock_app(void) {
+  if (s_app_mutex != 0) (void)osMutexRelease(s_app_mutex);
+}
+
+void AppTasks_ReportFault(FaultCode code, uint32_t detail) {
+  FaultEvent event = {code, detail, now_ms()};
+  s_emergency_stop = true;
+  Motor_EmergencyStop();
+  if ((s_fault_queue == 0) ||
+      (osMessageQueuePut(s_fault_queue, &event, 0U, 0U) != osOK))
+    s_fault_queue_overflow = true;
+}
+
+static void FaultTask(void *argument) {
+  FaultEvent event;
+  (void)argument;
+  for (;;) {
+    if (s_fault_queue_overflow) {
+      s_fault_queue_overflow = false;
+      event.code = FAULT_QUEUE_OVERFLOW;
+      event.detail = 0U;
+      event.timestamp_ms = now_ms();
+      if (lock_app()) {
+        CarApp_EnterFault(event.code, event.timestamp_ms, event.detail);
+        unlock_app();
+      } else s_fault_queue_overflow = true;
+    }
+    if (osMessageQueueGet(s_fault_queue, &event, 0, 50U) == osOK) {
+      if (lock_app()) {
+        CarApp_EnterFault(event.code, event.timestamp_ms, event.detail);
+        unlock_app();
+      } else AppTasks_ReportFault(event.code, event.detail);
+    }
+  }
+}
+
+static void ControlTask(void *argument) {
+  uint32_t next = now_ms();
+  uint32_t left_stall_ms = 0U, right_stall_ms = 0U;
+  bool overrun_reported = false;
+  (void)argument;
+  for (;;) {
+    uint32_t started = now_ms();
+    bool control_ok = true;
+    WheelSpeed target = {0.0F, 0.0F};
+    WheelSpeed measured = {0.0F, 0.0F};
+    if ((uint32_t)(started - next) > CAR_CONTROL_PERIOD_MS && !overrun_reported) {
+      AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, started - next);
+      overrun_reported = true;
+    }
+    if (s_emergency_stop) {
+      Motor_StopSafe();
+    } else if (lock_app()) {
+      float left_m, right_m;
+      int64_t left_ticks, right_ticks;
+      ImuState imu;
+      control_ok = MotorControl_Step((float)CAR_CONTROL_PERIOD_MS / 1000.0F);
+      target = MotorControl_GetTarget();
+      measured = MotorControl_GetMeasured();
+      Encoder_GetDistance(&left_m, &right_m);
+      Encoder_GetCounts(&left_ticks, &right_ticks);
+      imu = ImuEstimator_GetState();
+      OdometryEstimator_Update(left_m, right_m, measured, left_ticks, right_ticks,
+                               (imu.status_flags & IMU_STATUS_VALID) != 0U,
+                               imu.gyro_radps[2],
+                               (float)CAR_CONTROL_PERIOD_MS / 1000.0F);
+      ImuEstimator_SetWheelStationary(fabsf(measured.left_mps) < 0.01F &&
+                                           fabsf(measured.right_mps) < 0.01F,
+                                       now_us());
+      unlock_app();
+    } else {
+      AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, CAR_CONTROL_PERIOD_MS);
+    }
+#if CAR_HW_ENCODER_BOUND
+    if (!control_ok) AppTasks_ReportFault(FAULT_ENCODER_LEFT, 0U);
+    left_stall_ms = (fabsf(target.left_mps) > 0.10F && fabsf(measured.left_mps) < 0.01F)
+                        ? left_stall_ms + CAR_CONTROL_PERIOD_MS : 0U;
+    right_stall_ms = (fabsf(target.right_mps) > 0.10F && fabsf(measured.right_mps) < 0.01F)
+                         ? right_stall_ms + CAR_CONTROL_PERIOD_MS : 0U;
+    if ((left_stall_ms >= 500U) || (right_stall_ms >= 500U)) {
+      AppTasks_ReportFault(FAULT_MOTOR_STALL,
+                           (left_stall_ms >= 500U ? 1U : 0U) |
+                           (right_stall_ms >= 500U ? 2U : 0U));
+      left_stall_ms = right_stall_ms = 0U;
+    }
+#else
+    (void)control_ok; (void)target; (void)measured;
+    (void)left_stall_ms; (void)right_stall_ms;
+#endif
+    if ((uint32_t)(now_ms() - started) > CAR_CONTROL_PERIOD_MS && !overrun_reported) {
+      AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, now_ms() - started);
+      overrun_reported = true;
+    }
+    next += CAR_CONTROL_PERIOD_MS;
+    (void)osDelayUntil(next);
+  }
+}
+
+static void SupervisorTask(void *argument) {
+  KeyEvent event;
+  uint32_t next = now_ms();
+  (void)argument;
+  for (;;) {
+    next += CAR_SUPERVISOR_PERIOD_MS;
+    if (lock_app()) {
+      while (osMessageQueueGet(s_key_queue, &event, 0, 0U) == osOK)
+        CarApp_HandleKey(&event, now_us());
+      CarApp_Step(now_us());
+      if ((CarApp_GetState() != REMOTE_FAULT) && !FaultManager_IsActive() &&
+          (osMessageQueueGetCount(s_fault_queue) == 0U) && !s_fault_queue_overflow &&
+          s_emergency_stop) {
+        s_emergency_stop = false;
+        Motor_ClearEmergencyStop();
+      }
+      unlock_app();
+    } else AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, CAR_SUPERVISOR_PERIOD_MS);
+    (void)osDelayUntil(next);
+  }
+}
+
+static void CommRxTask(void *argument) {
+  uint8_t bytes[128];
+  (void)argument;
+  for (;;) {
+    bool overflowed = false;
+    size_t length, i;
+    (void)osThreadFlagsWait(ROS_RX_FLAG, osFlagsWaitAny, 50U);
+    do {
+      length = RosUartBsp_Read(bytes, sizeof(bytes), &overflowed);
+      if (overflowed) AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW,
+                                           RosUartBsp_RxOverflowCount());
+      if ((length != 0U) && lock_app()) {
+        uint64_t received = now_us();
+        for (i = 0U; i < length; ++i) RosLink_ProcessByte(bytes[i], received);
+        unlock_app();
+      }
+    } while (length != 0U);
+  }
+}
+
+static void ImuTask(void *argument) {
+  ImuSample sample;
+  uint32_t failure_count = 0U;
+  uint32_t next = now_ms();
+  (void)argument;
+#if CAR_HW_IMU_BOUND
+  if (!ICM42688_Init(PeripheralsBsp_ImuBus())) ImuEstimator_SetAvailable(false);
+#endif
+  for (;;) {
+    next += CAR_IMU_PERIOD_MS;
+#if CAR_HW_IMU_BOUND
+    if (!ICM42688_Read(&sample, now_ms())) {
+      ++failure_count;
+      if (failure_count >= 5U && lock_app()) {
+        ImuEstimator_SetAvailable(false);
+        unlock_app();
+      }
+    } else {
+      failure_count = 0U;
+      if (lock_app()) {
+        ImuEstimator_Feed(&sample, now_us());
+        ImuEstimator_SetAvailable(true);
+        unlock_app();
+      }
+    }
+#else
+    (void)sample; (void)failure_count;
+#endif
+    (void)osDelayUntil(next);
+  }
+}
+
+static void KeyTask(void *argument) {
+  KeyDebouncer k1, k2;
+  KeyEvent event;
+  uint32_t next = now_ms();
+  bool armed_stop_latched = false;
+  (void)argument;
+  KeyDebouncer_Init(&k1, Board_KeyK1Pressed(), next);
+  KeyDebouncer_Init(&k2, Board_KeyK2Pressed(), next);
+  for (;;) {
+    bool k2_pressed;
+    next += CAR_KEY_PERIOD_MS;
+    k2_pressed = Board_KeyK2Pressed();
+    if (k2_pressed && !armed_stop_latched && (CarApp_GetState() == REMOTE_ARMED)) {
+      armed_stop_latched = true;
+      s_emergency_stop = true;
+      Motor_EmergencyStop();
+      event.key = KEY_ID_K2;
+      event.type = KEY_EVENT_SHORT_PRESS;
+      event.timestamp_ms = now_ms();
+      if (osMessageQueuePut(s_key_queue, &event, 0U, 0U) != osOK)
+        AppTasks_ReportFault(FAULT_QUEUE_OVERFLOW, KEY_ID_K2);
+    } else if (!k2_pressed) armed_stop_latched = false;
+    if (KeyDebouncer_Update(&k1, KEY_ID_K1, Board_KeyK1Pressed(), now_ms(), &event) &&
+        (osMessageQueuePut(s_key_queue, &event, 0U, 0U) != osOK))
+      AppTasks_ReportFault(FAULT_QUEUE_OVERFLOW, KEY_ID_K1);
+    if (KeyDebouncer_Update(&k2, KEY_ID_K2, k2_pressed, now_ms(), &event) &&
+        (osMessageQueuePut(s_key_queue, &event, 0U, 0U) != osOK))
+      AppTasks_ReportFault(FAULT_QUEUE_OVERFLOW, KEY_ID_K2);
+    (void)osDelayUntil(next);
+  }
+}
+
+static void DisplayTask(void *argument) {
+  CarAppSnapshot snapshot;
+  uint32_t next = now_ms();
+  (void)argument;
+#if CAR_HW_OLED_BOUND
+  (void)SSD1306_Init(PeripheralsBsp_DisplayBus());
+#endif
+  for (;;) {
+    next += CAR_DISPLAY_PERIOD_MS;
+#if CAR_HW_OLED_BOUND
+    if (lock_app()) { CarApp_GetSnapshot(&snapshot, now_us()); unlock_app(); }
+    SSD1306_Clear();
+    SSD1306_DrawBar(0U, 0U, 128U, 8U, (uint16_t)snapshot.remote.state,
+                    (uint16_t)REMOTE_FAULT);
+    SSD1306_DrawBar(0U, 16U, 128U, 8U,
+                    (uint16_t)(fabsf(snapshot.odometry.linear_mps) * 1000.0F), 1000U);
+    (void)SSD1306_Update();
+#else
+    (void)snapshot;
+#endif
+    (void)osDelayUntil(next);
+  }
+}
+
+static void CommTxTask(void *argument) {
+  uint8_t encoded[UART_PROTOCOL_MAX_ENCODED_SIZE];
+  uint64_t last_status = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
+  uint64_t last_fault = 0U;
+  FaultCode last_fault_code = FAULT_NONE;
+  (void)argument;
+  for (;;) {
+    CarAppSnapshot snapshot;
+    uint64_t current = now_us();
+    size_t length = 0U;
+    bool built = false;
+    if (RosUartBsp_TxBusy()) {
+      (void)osThreadFlagsWait(ROS_TX_FLAG, osFlagsWaitAny, 2U);
+      continue;
+    }
+    if (!lock_app()) { (void)osDelay(1U); continue; }
+    CarApp_GetSnapshot(&snapshot, current);
+    if ((snapshot.fault.code != FAULT_NONE) &&
+        ((snapshot.fault.code != last_fault_code) || (current - last_fault >= 1000000ULL))) {
+      built = RosLink_BuildFault(&snapshot, current, encoded, sizeof(encoded), &length);
+      last_fault = current;
+      last_fault_code = snapshot.fault.code;
+    } else if (RosLink_BuildPending(current, encoded, sizeof(encoded), &length)) {
+      built = true;
+    } else if (current - last_status >= 100000ULL) {
+      built = RosLink_BuildStatus(&snapshot, current, RosUartBsp_RxOverflowCount(),
+                                  encoded, sizeof(encoded), &length);
+      last_status = current;
+    } else if (current - last_odom >= 20000ULL) {
+      built = RosLink_BuildOdometry(&snapshot, current, encoded, sizeof(encoded), &length);
+      last_odom = current;
+    } else if (current - last_imu >= 5000ULL) {
+      built = RosLink_BuildImu(&snapshot, current, encoded, sizeof(encoded), &length);
+      last_imu = current;
+    } else if (current - last_debug >= 50000ULL) {
+      built = RosLink_BuildImuDebug(&snapshot, current, encoded, sizeof(encoded), &length);
+      last_debug = current;
+    }
+    unlock_app();
+    if (built && !RosUartBsp_WriteAsync(encoded, length)) (void)osDelay(1U);
+    else if (!built) (void)osDelay(1U);
+  }
+}
+
+void AppTasks_RosUartRxEventFromISR(void) {
+  if (s_comm_rx_task != 0) (void)osThreadFlagsSet(s_comm_rx_task, ROS_RX_FLAG);
+}
+
+void AppTasks_RosUartTxCompleteFromISR(void) {
+  if (s_comm_tx_task != 0) (void)osThreadFlagsSet(s_comm_tx_task, ROS_TX_FLAG);
+}
+
+void AppTasks_LineAdcHalfCompleteFromISR(void) {}
+void AppTasks_LineAdcCompleteFromISR(void) {}
+
+void AppTasks_Init(void) {
+  static const osThreadAttr_t fault_attr = {"FaultTask", 0U, 0, 0U, 0, 1024U, osPriorityHigh, 0U, 0U};
+  static const osThreadAttr_t control_attr = {"ControlTask", 0U, 0, 0U, 0, 1280U, osPriorityAboveNormal, 0U, 0U};
+  static const osThreadAttr_t rx_attr = {"CommRxTask", 0U, 0, 0U, 0, 1280U, osPriorityNormal, 0U, 0U};
+  static const osThreadAttr_t supervisor_attr = {"SupervisorTask", 0U, 0, 0U, 0, 1024U, osPriorityNormal, 0U, 0U};
+  static const osThreadAttr_t imu_attr = {"ImuTask", 0U, 0, 0U, 0, 1280U, osPriorityNormal, 0U, 0U};
+  static const osThreadAttr_t key_attr = {"KeyTask", 0U, 0, 0U, 0, 768U, osPriorityBelowNormal, 0U, 0U};
+  static const osThreadAttr_t display_attr = {"DisplayTask", 0U, 0, 0U, 0, 1280U, osPriorityBelowNormal, 0U, 0U};
+  static const osThreadAttr_t tx_attr = {"CommTxTask", 0U, 0, 0U, 0, 1536U, osPriorityLow, 0U, 0U};
+  static const MotorControlConfig motor_config = {1200.0F, 200.0F, 0.0F, 1.0F, 1000.0F, 0.8F, 0};
+  uint32_t boot_id;
+
+  Board_LedSet(false);
+  s_emergency_stop = true;
+  Motor_Init(PeripheralsBsp_MotorBackend());
+  Encoder_Init(PeripheralsBsp_EncoderBackend(), &g_chassis_config);
+  MotorControl_Init(&motor_config);
+  s_key_queue = osMessageQueueNew(8U, sizeof(KeyEvent), 0);
+  s_fault_queue = osMessageQueueNew(8U, sizeof(FaultEvent), 0);
+  s_app_mutex = osMutexNew(0);
+  if ((s_key_queue == 0) || (s_fault_queue == 0) || (s_app_mutex == 0)) {
+    Motor_EmergencyStop(); return;
+  }
+  boot_id = *((const uint32_t *)(UID_BASE + 0U)) ^
+            *((const uint32_t *)(UID_BASE + 4U)) ^
+            *((const uint32_t *)(UID_BASE + 8U)) ^ (uint32_t)now_us();
+  CarApp_Init(AppTasks_ReportFault, boot_id, now_us());
+  RosLink_Init(boot_id);
+  if (!RosUartBsp_Start()) { AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW, 0U); return; }
+  s_emergency_stop = false;
+  Motor_ClearEmergencyStop();
+
+  (void)osThreadNew(FaultTask, 0, &fault_attr);
+  (void)osThreadNew(ControlTask, 0, &control_attr);
+  s_comm_rx_task = osThreadNew(CommRxTask, 0, &rx_attr);
+  (void)osThreadNew(SupervisorTask, 0, &supervisor_attr);
+  (void)osThreadNew(ImuTask, 0, &imu_attr);
+  (void)osThreadNew(KeyTask, 0, &key_attr);
+  (void)osThreadNew(DisplayTask, 0, &display_attr);
+  s_comm_tx_task = osThreadNew(CommTxTask, 0, &tx_attr);
+}
+
+void vApplicationMallocFailedHook(void) {
+  Motor_EmergencyStop(); taskDISABLE_INTERRUPTS(); for (;;) {}
+}
+void vApplicationStackOverflowHook(TaskHandle_t task, char *task_name) {
+  (void)task; (void)task_name; Motor_EmergencyStop(); taskDISABLE_INTERRUPTS(); for (;;) {}
+}
+void vApplicationAssertFailed(const char *file, int line) {
+  (void)file; (void)line; Motor_EmergencyStop(); taskDISABLE_INTERRUPTS(); for (;;) {}
+}

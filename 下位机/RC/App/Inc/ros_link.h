@@ -1,0 +1,36 @@
+#ifndef ROS_LINK_H
+#define ROS_LINK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "car_app.h"
+#include "uart_protocol.h"
+
+typedef struct {
+  uint32_t crc_errors;
+  uint32_t format_errors;
+  uint32_t decoder_overflows;
+  uint32_t unsupported_messages;
+  uint32_t tx_drops;
+} RosLinkStatistics;
+
+void RosLink_Init(uint32_t boot_id);
+void RosLink_ProcessByte(uint8_t byte, uint64_t received_us);
+bool RosLink_BuildPending(uint64_t now_us, uint8_t *encoded, size_t capacity,
+                          size_t *length);
+bool RosLink_BuildOdometry(const CarAppSnapshot *snapshot, uint64_t now_us,
+                           uint8_t *encoded, size_t capacity, size_t *length);
+bool RosLink_BuildImu(const CarAppSnapshot *snapshot, uint64_t now_us,
+                      uint8_t *encoded, size_t capacity, size_t *length);
+bool RosLink_BuildImuDebug(const CarAppSnapshot *snapshot, uint64_t now_us,
+                           uint8_t *encoded, size_t capacity, size_t *length);
+bool RosLink_BuildStatus(const CarAppSnapshot *snapshot, uint64_t now_us,
+                         uint32_t uart_overflows, uint8_t *encoded,
+                         size_t capacity, size_t *length);
+bool RosLink_BuildFault(const CarAppSnapshot *snapshot, uint64_t now_us,
+                        uint8_t *encoded, size_t capacity, size_t *length);
+RosLinkStatistics RosLink_GetStatistics(void);
+
+#endif

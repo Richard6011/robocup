@@ -1,0 +1,67 @@
+#include "motor.h"
+
+static const MotorBackend *s_backend;
+static WheelPwm s_last_output;
+static bool s_emergency_stopped;
+
+static int16_t clamp_pwm(int16_t value) {
+  if (value > 1000) {
+    return 1000;
+  }
+  if (value < -1000) {
+    return -1000;
+  }
+  return value;
+}
+
+void Motor_Init(const MotorBackend *backend) {
+  s_backend = backend;
+  s_last_output.left = 0;
+  s_last_output.right = 0;
+  s_emergency_stopped = false;
+  Motor_StopSafe();
+}
+
+bool Motor_IsBound(void) {
+  return (s_backend != 0) && (s_backend->apply != 0) && (s_backend->stop != 0);
+}
+
+bool Motor_SetOutput(WheelPwm output) {
+  if (s_emergency_stopped) {
+    Motor_StopSafe();
+    return false;
+  }
+  output.left = clamp_pwm(output.left);
+  output.right = clamp_pwm(output.right);
+  s_last_output = output;
+  if (!Motor_IsBound()) {
+    return false;
+  }
+  return s_backend->apply(output);
+}
+
+void Motor_StopSafe(void) {
+  s_last_output.left = 0;
+  s_last_output.right = 0;
+  if ((s_backend != 0) && (s_backend->stop != 0)) {
+    s_backend->stop();
+  }
+}
+
+void Motor_EmergencyStop(void) {
+  s_emergency_stopped = true;
+  Motor_StopSafe();
+}
+
+void Motor_ClearEmergencyStop(void) {
+  Motor_StopSafe();
+  s_emergency_stopped = false;
+}
+
+bool Motor_IsEmergencyStopped(void) {
+  return s_emergency_stopped;
+}
+
+WheelPwm Motor_GetLastOutput(void) {
+  return s_last_output;
+}

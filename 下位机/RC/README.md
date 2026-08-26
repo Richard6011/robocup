@@ -1,25 +1,159 @@
-# 侦查机器人 · 下位机
+# 侦查机器人下位机
 
-本项目为 2026 年中国机器人大赛 RoboCup 机器人世界杯中国赛「公共安全赛项 · 侦查机器人」的参赛作品，本仓库负责下位机（运动控制与执行）部分。
+本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
-## 项目背景
+上位机使用RK3588并运行Ubuntu 22.04与ROS 2 Humble，负责视觉感知、任务决策、导航和道路/嫌疑人/物体/涵洞/障碍物识别。下位机不运行ROS或micro-ROS，而是通过稳定的二进制UART协议接收车体速度并回传里程计、IMU和诊断状态。
 
-机器人采用标准上下位机架构：
+完整串口协议见 [UART_PROTOCOL.md](UART_PROTOCOL.md)。
 
-- 上位机：RK3588 ，负责视觉感知与推理，如道路、嫌疑人、物体、涵洞、障碍物识别。
-- 下位机：负责运动控制、传感器采集与执行器控制，并与上位机通信，实现分层计算。
+## 当前状态
 
-## 下位机职责
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| FreeRTOS任务与heartbeat | 已实现 | PA1低电平点亮，每500ms翻转 |
+| USART3二进制通信 | 已实现 | PD8 TX、PD9 RX、921600 8N1、DMA循环RX |
+| COBS/CRC32C协议 | 已实现 | 包含HELLO、ARM、速度、时间同步和状态上报 |
+| 远程安全状态机 | 已实现 | K2物理确认、token、250ms命令超时停车 |
+| 双轮PID与AT8236抽象 | 已实现 | 具体PWM/方向引脚尚未绑定 |
+| 编码器与融合里程计 | 已实现 | 编码器引脚和机械参数尚未绑定 |
+| ICM42688及姿态估算 | 驱动和算法已实现 | SPI、CS和安装方向尚未绑定 |
+| SSD1306状态显示 | 驱动和任务已实现 | I2C引脚尚未绑定 |
+| 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
+| 喇叭、UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
 
-- 运动控制：行进轮、的速度与转向控制。
-- 传感器：陀螺仪姿态采集。
-- 执行器：喇叭语音播报、UID 读卡器。
-- 通信：接收上位机指令并上报状态，实现上下位机协同。
+因为电机、编码器和底盘机械参数仍为无效占位值，当前固件会在`HELLO_INFO`中报告`config_valid=0`并拒绝ARM。这是预期的安全行为。
 
-## 目录结构
+## 系统边界
 
-待补充。
+```text
+ROS 2/Nav2/遥控节点
+        │  /cmd_vel: linear.x, angular.z
+        ▼
+RK3588串口桥接节点（本仓库不实现）
+        │  COBS + CRC32C，921600 8N1
+        ▼
+STM32H743
+  ├─ 通信会话、ARM和超时停车
+  ├─ v/ω到左右轮目标速度的差速解算
+  ├─ 编码器采样、双轮PID和AT8236输出
+  ├─ 编码器+陀螺仪融合里程计
+  └─ IMU、OLED、按键、故障与heartbeat
+```
 
-## 使用说明
+ROS约定：X向前、Y向左、Z向上；正`angular.z`表示左转；长度、速度和角速度分别使用m、m/s和rad/s。
 
-待补充。
+## 软件结构
+
+```text
+Core/        CubeMX/HAL初始化、中断和FreeRTOS入口
+BSP/         板级GPIO、USART3 DMA、时间和外设后端
+Drivers/     AT8236、Motor、Encoder、ICM42688、SSD1306
+Components/  PID、协议、按键、IMU估算、里程计和循迹算法
+App/         远程状态机、协议消息、任务和故障管理
+Config/      周期、限值、底盘参数和硬件绑定开关
+Tests/       便携算法测试和协议黄金向量生成器
+```
+
+CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。USART DMA缓冲位于链接脚本的`.dma_buffer`段，即`0x30000000`起始的D2 SRAM non-cacheable区域。
+
+## FreeRTOS任务
+
+| 任务 | 优先级 | 周期/触发 | 职责 |
+|---|---:|---:|---|
+| `FaultTask` | High | 事件 | 锁存故障并立即关闭电机 |
+| `ControlTask` | AboveNormal | 10ms | 编码器、里程计、PID和PWM |
+| `CommRxTask` | Normal | UART DMA通知 | 解帧、CRC和命令分发 |
+| `SupervisorTask` | Normal | 10ms | ARM窗口、按键和命令看门狗 |
+| `ImuTask` | Normal | 5ms | ICM42688读取、校准和姿态估算 |
+| `KeyTask` | BelowNormal | 10ms | K1/K2消抖及物理停止 |
+| `DisplayTask` | BelowNormal | 100ms | OLED状态刷新 |
+| `CommTxTask` | Low | 5ms | ACK、故障和传感器数据上报 |
+| `HeartbeatTask` | Idle | 500ms | 翻转LED0 |
+
+## 引脚
+
+| 引脚 | 功能 | 备注 |
+|---|---|---|
+| PA1 | LED0 | 低电平有效，上电先输出高 |
+| PE3 | K1 | 上拉输入，按下为低，本版不触发运动 |
+| PC5 | K2 | 上拉输入，ARM确认/立即停止/故障恢复 |
+| PD8 | USART3_TX | 临时上位机控制串口 |
+| PD9 | USART3_RX | 临时上位机控制串口 |
+| PA13/PA14 | SWD | 保留 |
+| PH0/PH1 | HSE | 保留 |
+| PB6/PD12/PD13/PE2/PB2/PD11 | W25QXX | 保留且不复用 |
+
+PD8/PD9是3.3V TTL电平，不得直接连接RS-232，也不得接入5V TX。通过USB转串口连接PC时应使用3.3V适配器并共地。
+
+## 安全状态机
+
+```text
+BOOT -> DISCONNECTED -> DISARMED -> ARM_PENDING -> ARMED
+                         ^              |             |
+                         +----DISARM----+-------------+
+                                        |
+                                      FAULT
+```
+
+1. 上位机发送`HELLO_REQ`取得`boot_id`。
+2. 上位机发送包含该`boot_id`的`ARM_REQUEST`。
+3. OLED提示后，在10秒内短按K2确认。
+4. STM32生成`arm_token`并通过`SYSTEM_STATUS`上报。
+5. 上位机以50Hz发送带token的`CMD_VEL`，即使目标速度为零也必须重发。
+6. 250ms没有有效命令时立即关闭电机并锁存`FAULT_COMM_TIMEOUT`。
+7. ARMED时按下K2会立即停止；故障源消失后长按K2 1.2秒清故障，之后必须重新ARM。
+
+## 编译
+
+工程使用CMake、Ninja和GNU Arm Embedded Toolchain：
+
+```powershell
+cmake --preset Debug
+cmake --build --preset Debug
+cmake --preset Release
+cmake --build --preset Release
+```
+
+若工作区由旧路径复制而来，旧`build/Debug`缓存会引用原路径。此时请使用新的构建目录，例如：
+
+```powershell
+cmake -S . -B build/Debug-ros -G Ninja `
+  -DCMAKE_BUILD_TYPE=Debug `
+  -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake
+cmake --build build/Debug-ros
+```
+
+构建成功后生成`h743_car.elf`、`.hex`和`.bin`。
+
+## 便携测试
+
+`Tests/test_algorithms.c`覆盖AT8236、PID、按键、循迹计算、COBS、CRC32C、远程状态机、差速里程计和IMU估算。示例：
+
+```powershell
+gcc -std=c11 -Wall -Wextra -Werror `
+  -IApp/Inc -IComponents/Inc -IConfig -IDrivers/Inc `
+  Tests/test_algorithms.c `
+  Drivers/Src/at8236.c Drivers/Src/motor.c Drivers/Src/encoder.c `
+  Components/Src/pid.c Components/Src/key_debounce.c `
+  Components/Src/line_sensor.c Components/Src/uart_protocol.c `
+  App/Src/remote_control.c Components/Src/odometry_estimator.c `
+  Components/Src/imu_estimator.c -lm -o Tests/test_algorithms_ros.exe
+./Tests/test_algorithms_ros.exe
+```
+
+## 首次上电与调试
+
+- 烧录前确认电机使能默认为安全状态，并先架空车轮。
+- 补齐AT8236、编码器、IMU和OLED引脚后再把对应`CAR_HW_*_BOUND`设为1。
+- 补齐编码器PPR、减速比、轮径、轮距及方向，之后才能通过ARM配置检查。
+- 先验证左右电机和编码器符号，再测试正`linear.x`前进及正`angular.z`左转。
+- ICM42688上电后必须静止至少2秒；六轴IMU没有绝对航向，yaw会漂移。
+- `IMU_DEBUG`中的加速度二次积分只用于观察算法，不能用作ROS导航位置。
+
+## 已知限制
+
+- RK3588侧ROS 2串口桥接节点不在本仓库中，需要按照`UART_PROTOCOL.md`实现。
+- 电机、编码器、IMU、OLED的最终引脚仍待原理图确认。
+- 机械参数为零时不会验收距离、速度和转角精度。
+- 第一版不使用IWDG。
+- 8路循迹、喇叭和UID读卡器当前不参与运行。

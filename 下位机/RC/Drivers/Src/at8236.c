@@ -1,0 +1,75 @@
+#include "at8236.h"
+
+static const At8236Io *s_io;
+static At8236StopMode s_stop_mode;
+
+static uint16_t magnitude(int16_t value) {
+  int32_t wide = value;
+  if (wide < 0) {
+    wide = -wide;
+  }
+  if (wide > 1000) {
+    wide = 1000;
+  }
+  return (uint16_t)wide;
+}
+
+static bool apply_channel(At8236Channel channel, int16_t command) {
+  if ((s_io == 0) || (s_io->set_inputs == 0)) {
+    return false;
+  }
+  if (command > 0) {
+    return s_io->set_inputs(channel, magnitude(command), 0U);
+  }
+  if (command < 0) {
+    return s_io->set_inputs(channel, 0U, magnitude(command));
+  }
+  if (s_stop_mode == AT8236_STOP_BRAKE) {
+    return s_io->set_inputs(channel, 1000U, 1000U);
+  }
+  return s_io->set_inputs(channel, 0U, 0U);
+}
+
+static bool apply_output(WheelPwm output) {
+  bool left_ok = apply_channel(AT8236_CHANNEL_LEFT, output.left);
+  bool right_ok = apply_channel(AT8236_CHANNEL_RIGHT, output.right);
+  if (left_ok && right_ok && ((output.left != 0) || (output.right != 0)) &&
+      (s_io != 0) && (s_io->set_enabled != 0)) {
+    s_io->set_enabled(true);
+  }
+  return left_ok && right_ok;
+}
+
+static void stop_output(void) {
+  (void)apply_channel(AT8236_CHANNEL_LEFT, 0);
+  (void)apply_channel(AT8236_CHANNEL_RIGHT, 0);
+  if ((s_io != 0) && (s_io->set_enabled != 0)) {
+    s_io->set_enabled(false);
+  }
+}
+
+static const MotorBackend s_backend = {
+    .apply = apply_output,
+    .stop = stop_output,
+};
+
+bool AT8236_Init(const At8236Io *io, At8236StopMode stop_mode) {
+  s_io = io;
+  s_stop_mode = stop_mode;
+  if ((s_io == 0) || (s_io->set_inputs == 0)) {
+    return false;
+  }
+  if (s_io->set_enabled != 0) {
+    s_io->set_enabled(false);
+  }
+  stop_output();
+  return true;
+}
+
+const MotorBackend *AT8236_GetMotorBackend(void) {
+  return (s_io != 0) ? &s_backend : 0;
+}
+
+void AT8236_SetStopMode(At8236StopMode stop_mode) {
+  s_stop_mode = stop_mode;
+}
