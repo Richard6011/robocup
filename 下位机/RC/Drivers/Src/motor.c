@@ -5,6 +5,7 @@ static WheelPwm s_last_output;
 static bool s_emergency_stopped;
 
 static int16_t clamp_pwm(int16_t value) {
+  /* 通用层再次限幅，防止上层配置或通信异常越过驱动范围。 */
   if (value > 1000) {
     return 1000;
   }
@@ -31,6 +32,7 @@ bool Motor_SetOutput(WheelPwm output) {
     Motor_StopSafe();
     return false;
   }
+  /* 急停锁存检查必须先于后端调用。 */
   output.left = clamp_pwm(output.left);
   output.right = clamp_pwm(output.right);
   s_last_output = output;
@@ -41,6 +43,7 @@ bool Motor_SetOutput(WheelPwm output) {
 }
 
 void Motor_StopSafe(void) {
+  /* 无论后端是否绑定，都先清除软件保存的输出快照。 */
   s_last_output.left = 0;
   s_last_output.right = 0;
   if ((s_backend != 0) && (s_backend->stop != 0)) {
@@ -49,6 +52,7 @@ void Motor_StopSafe(void) {
 }
 
 void Motor_EmergencyStop(void) {
+  /* 急停是锁存状态，避免下一次控制周期又重新输出 PWM。 */
   s_emergency_stopped = true;
   Motor_StopSafe();
 }

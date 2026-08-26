@@ -1,3 +1,7 @@
+/*
+ * ROS 串口桥接层：完成 UART 帧解析、命令分发和遥测打包。
+ * STM32 不运行 ROS，ROS 话题与本协议的转换由 RK3588 上位机完成。
+ */
 #include "ros_link.h"
 
 #include <math.h>
@@ -8,8 +12,8 @@
 
 #define PENDING_DEPTH 8U
 #define FW_VERSION_MAJOR 1U
-#define FW_VERSION_MINOR 0U
-#define FW_VERSION_PATCH 0U
+#define FW_VERSION_MINOR 2U
+#define FW_VERSION_PATCH 4U
 
 typedef struct {
   uint8_t type;
@@ -28,6 +32,7 @@ static uint64_t s_last_rx_byte_us;
 static RosLinkStatistics s_statistics;
 
 static bool enqueue(uint8_t type, const uint8_t *payload, uint16_t length) {
+  /* 队列满时拒绝低优先级遥测，不能影响控制安全路径。 */
   PendingMessage *message;
   if ((length > sizeof(s_pending[0].payload)) || (s_pending_count >= PENDING_DEPTH)) {
     ++s_statistics.tx_drops;
@@ -43,15 +48,15 @@ static bool enqueue(uint8_t type, const uint8_t *payload, uint16_t length) {
 }
 
 static void enqueue_ack(const UartProtocolFrame *request, UartAckResult result) {
-  uint8_t payload[6];
-  RemoteControlSnapshot remote = RemoteControl_GetSnapshot();
+  /* ACK 只回显请求类型和结果码；高速 CMD_VEL 成功时不逐帧应答。 */
+  uint8_t payload[2];
   payload[0] = request->message_type;
   payload[1] = (uint8_t)result;
-  UartProtocol_WriteU32(&payload[2], remote.arm_token);
   (void)enqueue(UART_MSG_ACK, payload, sizeof(payload));
 }
 
 static void enqueue_hello(const UartProtocolFrame *request) {
+  /* HELLO_INFO 同时返回固件版本、硬件能力、boot_id 和当前安全状态。 */
   uint8_t payload[16] = {0U};
   RemoteControlSnapshot remote = RemoteControl_GetSnapshot();
   uint32_t capabilities = 0U;
@@ -75,13 +80,13 @@ static void enqueue_hello(const UartProtocolFrame *request) {
 static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) {
   UartAckResult result;
   if (frame->message_type == UART_MSG_HELLO_REQ) {
+    /* HELLO 是进入管理命令路径的协议版本协商入口。 */
     if (frame->payload_length != 1U) {
       enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
       return;
     }
     s_peer_compatible = frame->payload[0] == UART_PROTOCOL_VERSION;
     if (s_peer_compatible) CarApp_OnHello(received_us);
-    else if (CarApp_GetState() != REMOTE_FAULT) CarApp_Disarm(received_us);
     enqueue_hello(frame);
     if (!s_peer_compatible)
       enqueue_ack(frame, UART_ACK_VERSION_MISMATCH);
@@ -98,22 +103,24 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       break;
     }
     case UART_MSG_ARM_REQUEST:
+      /* ARM 仍需要上位机先按 K2 进入 READY，串口不能绕过物理使能。 */
       if (!s_peer_compatible) result = UART_ACK_VERSION_MISMATCH;
       else if (frame->payload_length != 4U) result = UART_ACK_BAD_PAYLOAD;
       else result = CarApp_RequestArm(UartProtocol_ReadU32(frame->payload), received_us);
       enqueue_ack(frame, result);
       break;
     case UART_MSG_DISARM:
+      /* DISARM 是幂等停车命令，空 Payload 才有效。 */
       if (frame->payload_length != 0U) result = UART_ACK_BAD_PAYLOAD;
       else { CarApp_Disarm(received_us); result = UART_ACK_OK; }
       enqueue_ack(frame, result);
       break;
     case UART_MSG_CMD_VEL: {
       RemoteVelocityCommand command;
-      if (frame->payload_length != 12U) { enqueue_ack(frame, UART_ACK_BAD_PAYLOAD); break; }
-      command.arm_token = UartProtocol_ReadU32(&frame->payload[0]);
-      command.linear_x_mps = UartProtocol_ReadFloat(&frame->payload[4]);
-      command.angular_z_radps = UartProtocol_ReadFloat(&frame->payload[8]);
+      /* 速度帧只包含两个 float；非法长度和非有限值禁止进入控制环。 */
+      if (frame->payload_length != 8U) { enqueue_ack(frame, UART_ACK_BAD_PAYLOAD); break; }
+      command.linear_x_mps = UartProtocol_ReadFloat(&frame->payload[0]);
+      command.angular_z_radps = UartProtocol_ReadFloat(&frame->payload[4]);
       command.received_us = received_us;
       result = CarApp_AcceptCommand(&command);
       if ((result == UART_ACK_BAD_PAYLOAD) &&
@@ -126,12 +133,13 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       break;
     }
     case UART_MSG_RESET_ODOM:
+      /* 里程计只能在未运行状态复位，避免改变运动中的坐标原点。 */
       result = frame->payload_length == 0U ? CarApp_ResetOdometry(received_us) : UART_ACK_BAD_PAYLOAD;
       enqueue_ack(frame, result);
       break;
     case UART_MSG_CLEAR_FAULT_REQUEST:
-      result = (frame->payload_length == 0U && CarApp_GetState() == REMOTE_FAULT)
-                   ? UART_ACK_PENDING : UART_ACK_DENIED_STATE;
+      result = UART_ACK_DENIED_STATE;
+      if (frame->payload_length != 0U) result = UART_ACK_BAD_PAYLOAD;
       enqueue_ack(frame, result);
       break;
     default:
@@ -155,6 +163,7 @@ void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
   UartProtocolFrame frame;
   if ((s_last_rx_byte_us != 0U) &&
       ((received_us - s_last_rx_byte_us) > CAR_PROTOCOL_INTERBYTE_TIMEOUT_US))
+    /* 半帧长时间没有后续字节时，认为链路中断并重新搜帧。 */
     UartProtocolDecoder_ResetFrame(&s_decoder);
   s_last_rx_byte_us = received_us;
   UartDecodeResult result = UartProtocolDecoder_Push(&s_decoder, byte, &frame);
@@ -187,6 +196,7 @@ bool RosLink_BuildPending(uint64_t now_us, uint8_t *encoded, size_t capacity,
   message = s_pending[s_pending_read];
   s_pending_read = (s_pending_read + 1U) % PENDING_DEPTH;
   --s_pending_count;
+  /* 在真正发送前填写 t3，避免把排队时间计入发送时间。 */
   if ((message.type == UART_MSG_TIME_SYNC_RESP) && (message.payload_length == 24U))
     UartProtocol_WriteU64(&message.payload[16], now_us);
   return encode_message(message.type, message.payload, message.payload_length,
@@ -195,6 +205,7 @@ bool RosLink_BuildPending(uint64_t now_us, uint8_t *encoded, size_t capacity,
 
 bool RosLink_BuildOdometry(const CarAppSnapshot *s, uint64_t now_us,
                            uint8_t *encoded, size_t capacity, size_t *length) {
+  /* ODOM_STATE 字段按 UART_PROTOCOL.md 的偏移逐一写入，禁止结构体直传。 */
   uint8_t p[56]; size_t o = 0U;
   UartProtocol_WriteU64(&p[o], (uint64_t)s->odometry.left_ticks); o += 8U;
   UartProtocol_WriteU64(&p[o], (uint64_t)s->odometry.right_ticks); o += 8U;
@@ -237,7 +248,8 @@ bool RosLink_BuildStatus(const CarAppSnapshot *s, uint64_t now_us,
                          uint32_t uart_overflows, uint8_t *encoded,
                          size_t capacity, size_t *length) {
   RosLinkStatistics stats = RosLink_GetStatistics();
-  uint8_t p[36] = {0U};
+  uint8_t p[32] = {0U};
+  /* 没有收到过 CMD_VEL 时用 UINT32_MAX 表示“无有效命令”。 */
   uint32_t command_age_ms = s->remote.last_command_us == 0U ? 0xFFFFFFFFUL :
       (uint32_t)((now_us - s->remote.last_command_us) / 1000ULL);
   p[0] = (uint8_t)s->remote.state;
@@ -250,7 +262,6 @@ bool RosLink_BuildStatus(const CarAppSnapshot *s, uint64_t now_us,
   UartProtocol_WriteU32(&p[20], stats.format_errors);
   UartProtocol_WriteU32(&p[24], stats.decoder_overflows + uart_overflows);
   UartProtocol_WriteU32(&p[28], stats.tx_drops);
-  UartProtocol_WriteU32(&p[32], s->remote.arm_token);
   return encode_message(UART_MSG_SYSTEM_STATUS, p, sizeof(p), now_us, encoded, capacity, length);
 }
 
