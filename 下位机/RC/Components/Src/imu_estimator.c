@@ -1,4 +1,3 @@
-/* ICM42688 姿态估算和调试积分；权威平面里程计仍以编码器为主。 */
 #include "imu_estimator.h"
 
 #include <math.h>
@@ -9,8 +8,6 @@
 #define GRAVITY_MPS2 9.80665F
 #define ATTITUDE_GYRO_WEIGHT 0.98F
 #define MIN_CALIBRATION_SAMPLES 200U
-
-/* 采用“陀螺仪短期稳定 + 加速度计长期校正”的互补滤波。 */
 
 typedef struct {
   uint64_t calibration_started_us;
@@ -37,7 +34,6 @@ static float wrap_pi(float angle) {
 }
 
 void ImuEstimator_Init(uint64_t now_us) {
-  /* 校准窗口从初始化时刻开始；窗口内不输出可用于导航的姿态。 */
   memset(&s_estimator, 0, sizeof(s_estimator));
   s_estimator.calibration_started_us = now_us;
   s_estimator.previous_us = now_us;
@@ -46,7 +42,6 @@ void ImuEstimator_Init(uint64_t now_us) {
 }
 
 static void collect_calibration(const ImuSample *sample) {
-  /* 用 sum 和 sum-of-squares 在线计算均值/方差，避免保存整段样本。 */
   size_t axis;
   for (axis = 0U; axis < 3U; ++axis) {
     float gyro = sample->gyro_radps[axis];
@@ -60,7 +55,6 @@ static void collect_calibration(const ImuSample *sample) {
 }
 
 static bool finish_calibration(void) {
-  /* 静止校准同时检查均值和方差，避免把运动数据当成零偏。 */
   size_t axis;
   float count = (float)s_estimator.calibration_count;
   float accel_mean[3];
@@ -81,7 +75,6 @@ static bool finish_calibration(void) {
                      accel_mean[1] * accel_mean[1] +
                      accel_mean[2] * accel_mean[2]);
   if (fabsf(accel_norm - GRAVITY_MPS2) > 1.5F) return false;
-  /* 静止时 Z 轴包含重力，校准后只保留线性加速度偏置。 */
   s_estimator.accel_bias[2] -= GRAVITY_MPS2;
   s_estimator.calibrated = true;
   s_estimator.state.status_flags = IMU_STATUS_VALID | IMU_STATUS_CALIBRATED;
@@ -89,7 +82,6 @@ static bool finish_calibration(void) {
 }
 
 static void integrate_debug(float ax, float ay, float az, float dt) {
-  /* 该积分只用于观察漂移，结果带 NOT_FOR_NAVIGATION 标志。 */
   float cr = cosf(s_estimator.state.roll_rad), sr = sinf(s_estimator.state.roll_rad);
   float cp = cosf(s_estimator.state.pitch_rad), sp = sinf(s_estimator.state.pitch_rad);
   float cy = cosf(s_estimator.state.relative_yaw_rad), sy = sinf(s_estimator.state.relative_yaw_rad);
@@ -111,7 +103,6 @@ void ImuEstimator_Feed(const ImuSample *sample, uint64_t now_us) {
   float dt, gx, gy, gz, ax, ay, az, accel_roll, accel_pitch;
   if ((sample == 0) || !sample->valid) return;
   if (!s_estimator.calibrated) {
-    /* 校准失败会重新开启窗口，而不是使用不可信的零偏继续运行。 */
     collect_calibration(sample);
     if ((now_us - s_estimator.calibration_started_us) >=
         (uint64_t)CAR_IMU_STATIONARY_CAL_MS * 1000ULL) {
@@ -128,7 +119,6 @@ void ImuEstimator_Feed(const ImuSample *sample, uint64_t now_us) {
     s_estimator.previous_us = now_us;
     return;
   }
-  /* 使用单调微秒时间，限制异常时间间隔避免一次积分跨越过大。 */
   dt = (float)(now_us - s_estimator.previous_us) / 1000000.0F;
   s_estimator.previous_us = now_us;
   if ((dt <= 0.0F) || (dt > 0.1F)) return;
@@ -140,7 +130,6 @@ void ImuEstimator_Feed(const ImuSample *sample, uint64_t now_us) {
   gz = sample->gyro_radps[2] - s_estimator.gyro_bias[2];
   accel_roll = atan2f(ay, az);
   accel_pitch = atan2f(-ax, sqrtf(ay * ay + az * az));
-  /* roll/pitch 用加速度计校正，yaw 没有磁力计，只能保持相对航向。 */
   s_estimator.state.roll_rad = ATTITUDE_GYRO_WEIGHT *
       (s_estimator.state.roll_rad + gx * dt) + (1.0F - ATTITUDE_GYRO_WEIGHT) * accel_roll;
   s_estimator.state.pitch_rad = ATTITUDE_GYRO_WEIGHT *
@@ -158,7 +147,6 @@ void ImuEstimator_Feed(const ImuSample *sample, uint64_t now_us) {
 }
 
 void ImuEstimator_SetAvailable(bool available) {
-  /* 失联只清除有效标志，不清零姿态；里程计可安全退化为编码器模式。 */
   if (!available) {
     s_estimator.state.status_flags &= ~IMU_STATUS_VALID;
     s_estimator.debug.status_flags &= ~IMU_STATUS_VALID;
@@ -175,7 +163,6 @@ void ImuEstimator_SetWheelStationary(bool stationary, uint64_t now_us) {
     s_estimator.stationary_started_us = now_us;
   } else if ((now_us - s_estimator.stationary_started_us) >=
              (uint64_t)CAR_IMU_ZERO_VELOCITY_MS * 1000ULL) {
-    /* 轮速静止达到阈值后，把调试积分速度拉回零。 */
     s_estimator.debug.velocity_x_mps = 0.0F;
     s_estimator.debug.velocity_y_mps = 0.0F;
   }

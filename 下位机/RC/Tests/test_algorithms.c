@@ -166,21 +166,22 @@ static void test_uart_protocol(void) {
          decoded[2] == 0x56U && decoded[3] == 0x78U);
 
   frame.message_type = UART_MSG_CMD_VEL;
-  frame.payload_length = 8U;
-  UartProtocol_WriteFloat(&frame.payload[0], 0.5F);
-  UartProtocol_WriteFloat(&frame.payload[4], -1.0F);
+  frame.payload_length = 12U;
+  UartProtocol_WriteU32(&frame.payload[0], 0x12345678UL);
+  UartProtocol_WriteFloat(&frame.payload[4], 0.5F);
+  UartProtocol_WriteFloat(&frame.payload[8], -1.0F);
   length = UartProtocol_Encode(&frame, encoded, sizeof(encoded));
-  assert(length == 13U);
+  assert(length == 17U);
   assert(encoded[0] == 0x55U && encoded[1] == 0xAAU);
-  assert(encoded[2] == UART_MSG_CMD_VEL && encoded[3] == 8U);
+  assert(encoded[2] == UART_MSG_CMD_VEL && encoded[3] == 12U);
   UartProtocolDecoder_Init(&decoder);
   for (i = 0U; i < length - 1U; ++i)
     assert(UartProtocolDecoder_Push(&decoder, encoded[i], &received) == UART_DECODE_NONE);
   assert(UartProtocolDecoder_Push(&decoder, encoded[length - 1U], &received) ==
          UART_DECODE_FRAME);
-  assert(received.payload_length == 8U);
-  assert(UartProtocol_ReadFloat(&received.payload[0]) == 0.5F);
-  assert(UartProtocol_ReadFloat(&received.payload[4]) == -1.0F);
+  assert(received.payload_length == 12U);
+  assert(UartProtocol_ReadU32(received.payload) == 0x12345678UL);
+  assert(UartProtocol_ReadFloat(&received.payload[4]) == 0.5F);
 
   encoded[length - 1U] ^= 0x55U;
   UartProtocolDecoder_Init(&decoder);
@@ -223,25 +224,19 @@ static void test_remote_control(void) {
 
   RemoteControl_Init(0x11223344UL, true, 0U);
   RemoteControl_OnHello(1000U);
-  assert(RemoteControl_GetSnapshot().state == REMOTE_DISABLED);
-  assert(RemoteControl_RequestArm(0x11223344UL, 2000U) == UART_ACK_DENIED_STATE);
-  RemoteControl_Enable(3000U);
-  assert(RemoteControl_GetSnapshot().state == REMOTE_READY);
-  assert(RemoteControl_RequestArm(0x11223344UL, 4000U) == UART_ACK_OK);
+  assert(RemoteControl_RequestArm(0x11223344UL, 2000U) == UART_ACK_PENDING);
+  assert(RemoteControl_ConfirmArm(3000U));
   snapshot = RemoteControl_GetSnapshot();
-  assert(snapshot.state == REMOTE_ARMED);
-  RemoteControl_Disarm(4500U);
-  assert(RemoteControl_GetSnapshot().state == REMOTE_READY);
-  assert(RemoteControl_RequestArm(0x11223344UL, 5000U) == UART_ACK_OK);
-  snapshot = RemoteControl_GetSnapshot();
+  assert(snapshot.state == REMOTE_ARMED && snapshot.arm_token != 0U);
+  command.arm_token = snapshot.arm_token;
   command.linear_x_mps = 0.5F;
   command.angular_z_radps = 1.0F;
-  command.received_us = 6000U;
+  command.received_us = 4000U;
   assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_OK);
   assert(target.left_mps < target.right_mps);
   command.linear_x_mps = 2.0F;
   command.angular_z_radps = 2.0F;
-  command.received_us = 7000U;
+  command.received_us = 5000U;
   assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_OK);
   assert(target.left_mps > 0.0F && target.right_mps <= 1.0F);
   /* v/w was scaled by one common factor, so wheel ratio is unchanged. */
@@ -249,8 +244,10 @@ static void test_remote_control(void) {
   command.linear_x_mps = NAN;
   assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_BAD_PAYLOAD);
   command.linear_x_mps = 0.0F;
-  assert(!RemoteControl_Service(256999U));
-  assert(RemoteControl_Service(257001U));
+  command.arm_token ^= 1U;
+  assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_BAD_TOKEN);
+  assert(!RemoteControl_Service(253999U));
+  assert(RemoteControl_Service(255001U));
   assert(RemoteControl_GetSnapshot().state == REMOTE_FAULT);
 }
 

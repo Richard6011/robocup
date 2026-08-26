@@ -23,9 +23,10 @@ int main(void) {
 
   memset(&frame, 0, sizeof(frame));
   frame.message_type = UART_MSG_CMD_VEL;
-  frame.payload_length = 8U;
-  UartProtocol_WriteFloat(&frame.payload[0], 0.0F);
+  frame.payload_length = 12U;
+  UartProtocol_WriteU32(&frame.payload[0], 0x12345678UL);
   UartProtocol_WriteFloat(&frame.payload[4], 0.0F);
+  UartProtocol_WriteFloat(&frame.payload[8], 0.0F);
   print_frame("CMD_VEL_ZERO", &frame, 0);
   print_frame("CMD_VEL_BAD_CRC", &frame, 1);
   return 0;

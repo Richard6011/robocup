@@ -1,7 +1,3 @@
-/*
- * 精简 UART 协议实现：55 AA 帧头、类型、长度、Payload 和 CRC8。
- * 解码器按字节运行，可跨 DMA 分段处理拆包、粘包和错误重同步。
- */
 #include "uart_protocol.h"
 
 #include <string.h>
@@ -9,7 +5,6 @@
 static uint8_t crc8_update(uint8_t crc, uint8_t data) {
   uint8_t bit;
   crc ^= data;
-  /* CRC-8/ATM：多项式 0x07，MSB first，无输入/输出反射。 */
   for (bit = 0U; bit < 8U; ++bit) {
     if ((crc & 0x80U) != 0U) crc = (uint8_t)((uint8_t)(crc << 1U) ^ 0x07U);
     else crc = (uint8_t)(crc << 1U);
@@ -26,8 +21,7 @@ uint8_t UartProtocol_Crc8(const uint8_t *data, size_t length) {
 }
 
 size_t UartProtocol_Encode(const UartProtocolFrame *frame, uint8_t *output,
-                           size_t capacity) {
-  /* 不直接发送 C 结构体，逐字段生成固定的线缆格式。 */
+                          size_t capacity) {
   size_t length;
   if ((frame == 0) || (output == 0) ||
       (frame->payload_length > UART_PROTOCOL_MAX_PAYLOAD)) return 0U;
@@ -39,7 +33,6 @@ size_t UartProtocol_Encode(const UartProtocolFrame *frame, uint8_t *output,
   output[3] = frame->payload_length;
   if (frame->payload_length != 0U)
     memcpy(&output[4], frame->payload, frame->payload_length);
-  /* CRC 覆盖 TYPE、LENGTH 和 Payload，不覆盖 55 AA。 */
   output[length - 1U] = UartProtocol_Crc8(&output[2],
                                           (size_t)frame->payload_length + 2U);
   return length;
@@ -65,14 +58,12 @@ void UartProtocolDecoder_ResetFrame(UartProtocolDecoder *decoder) {
 UartDecodeResult UartProtocolDecoder_Push(UartProtocolDecoder *decoder,
                                          uint8_t byte,
                                          UartProtocolFrame *frame) {
-  /* 每次只处理一个字节，CRC 错误后丢弃当前帧并重新寻找帧头。 */
   if ((decoder == 0) || (frame == 0)) return UART_DECODE_ERROR;
   switch (decoder->state) {
     case UART_RX_WAIT_55:
       if (byte == UART_PROTOCOL_SYNC_1) decoder->state = UART_RX_WAIT_AA;
       break;
     case UART_RX_WAIT_AA:
-      /* 连续收到 55 时保留第二个 55，提升噪声后的重同步能力。 */
       if (byte == UART_PROTOCOL_SYNC_2) decoder->state = UART_RX_READ_TYPE;
       else if (byte != UART_PROTOCOL_SYNC_1) decoder->state = UART_RX_WAIT_55;
       break;
@@ -86,7 +77,6 @@ UartDecodeResult UartProtocolDecoder_Push(UartProtocolDecoder *decoder,
       decoder->running_crc = crc8_update(decoder->running_crc, byte);
       decoder->payload_index = 0U;
       if (byte > UART_PROTOCOL_MAX_PAYLOAD) {
-        /* 长度来自外部，必须在写入 Payload 前检查。 */
         ++decoder->overflow_errors;
         reset_decoder(decoder);
         return UART_DECODE_OVERFLOW;
@@ -101,7 +91,6 @@ UartDecodeResult UartProtocolDecoder_Push(UartProtocolDecoder *decoder,
       break;
     case UART_RX_READ_CRC:
       if (byte != decoder->running_crc) {
-        /* 坏帧绝不能分发给上层，也不根据坏帧生成 ACK。 */
         ++decoder->crc_errors;
         reset_decoder(decoder);
         if (byte == UART_PROTOCOL_SYNC_1) decoder->state = UART_RX_WAIT_AA;
@@ -129,7 +118,6 @@ void UartProtocol_WriteU64(uint8_t *data, uint64_t value) {
 }
 
 void UartProtocol_WriteFloat(uint8_t *data, float value) {
-  /* memcpy 避免直接强转指针造成未对齐访问或严格别名问题。 */
   uint32_t bits;
   memcpy(&bits, &value, sizeof(bits));
   UartProtocol_WriteU32(data, bits);

@@ -1,4 +1,3 @@
-/* 故障管理只负责锁存和查询；电机急停由 AppTasks/CarApp 立即执行。 */
 #include "fault_manager.h"
 
 static FaultRecord s_fault;
@@ -10,7 +9,6 @@ void FaultManager_Init(void) {
 }
 
 bool FaultManager_Latch(FaultCode code, uint32_t timestamp_ms, uint32_t detail) {
-  /* 首故障优先，避免后续连锁故障覆盖真正根因。 */
   if ((code == FAULT_NONE) || (s_fault.code != FAULT_NONE)) {
     return false;
   }

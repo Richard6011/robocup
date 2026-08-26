@@ -1,4 +1,3 @@
-/* ROS-UART 链路接口：输入字节流，输出协议遥测帧。 */
 #ifndef ROS_LINK_H
 #define ROS_LINK_H
 

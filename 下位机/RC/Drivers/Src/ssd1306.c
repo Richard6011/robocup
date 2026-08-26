@@ -7,7 +7,6 @@ static uint8_t s_framebuffer[SSD1306_WIDTH * SSD1306_HEIGHT / 8U];
 static bool s_ready;
 
 static bool command(uint8_t value) {
-  /* 控制命令包以 0x00 为控制字节，数据包则使用 0x40。 */
   uint8_t packet[2] = {0x00U, value};
   return (s_bus != 0) && (s_bus->write != 0) &&
          s_bus->write(s_bus->address, packet, sizeof(packet), 10U);
@@ -26,7 +25,6 @@ bool SSD1306_Init(const Ssd1306Bus *bus) {
   if ((s_bus == 0) || (s_bus->write == 0)) {
     return false;
   }
-  /* 初始化命令按控制器 page addressing 模式配置 128x64 显示。 */
   for (i = 0U; i < sizeof(init_commands); ++i) {
     if (!command(init_commands[i])) {
       return false;
@@ -48,7 +46,6 @@ void SSD1306_SetPixel(uint8_t x, uint8_t y, bool on) {
   if ((x >= SSD1306_WIDTH) || (y >= SSD1306_HEIGHT)) {
     return;
   }
-  /* SSD1306 显存按 page 存储，每个字节垂直包含 8 个像素。 */
   index = (uint16_t)x + ((uint16_t)(y / 8U) * SSD1306_WIDTH);
   mask = (uint8_t)(1U << (y & 7U));
   if (on) {
@@ -86,7 +83,6 @@ bool SSD1306_Update(void) {
     return false;
   }
   packet[0] = 0x40U;
-  /* 每个 page 先设置页号和列地址，再发送 128 字节显存数据。 */
   for (page = 0U; page < (SSD1306_HEIGHT / 8U); ++page) {
     if (!command((uint8_t)(0xB0U + page)) || !command(0x00U) || !command(0x10U)) {
       return false;

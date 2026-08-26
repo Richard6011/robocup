@@ -1,8 +1,3 @@
-/*
- * FreeRTOS 任务集合。
- * 高优先级路径只负责故障和控制，串口解析、显示和调试上报均不能
- * 阻塞控制任务；任务之间通过队列、互斥锁和线程通知交换数据。
- */
 #include "app_tasks.h"
 
 #include <math.h>
@@ -51,7 +46,6 @@ static uint32_t now_ms(void) { return osKernelGetTickCount(); }
 static uint64_t now_us(void) { return MonotonicTime_NowUs(); }
 
 static bool lock_app(void) {
-  /* 所有会同时访问状态快照和电机目标的操作都必须限时加锁。 */
   return (s_app_mutex != 0) && (osMutexAcquire(s_app_mutex, 20U) == osOK);
 }
 
@@ -60,7 +54,6 @@ static void unlock_app(void) {
 }
 
 void AppTasks_ReportFault(FaultCode code, uint32_t detail) {
-  /* 故障上报同时触发硬件急停，避免等待 FaultTask 调度。 */
   FaultEvent event = {code, detail, now_ms()};
   s_emergency_stop = true;
   Motor_EmergencyStop();
@@ -70,7 +63,6 @@ void AppTasks_ReportFault(FaultCode code, uint32_t detail) {
 }
 
 static void FaultTask(void *argument) {
-  /* 故障任务集中处理锁存、记录和状态切换；急停已在上报入口先执行。 */
   FaultEvent event;
   (void)argument;
   for (;;) {
@@ -94,7 +86,6 @@ static void FaultTask(void *argument) {
 }
 
 static void ControlTask(void *argument) {
-  /* 10 ms 绝对周期：编码器、速度 PID、里程计和 PWM 都在此完成。 */
   uint32_t next = now_ms();
   uint32_t left_stall_ms = 0U, right_stall_ms = 0U;
   bool overrun_reported = false;
@@ -109,7 +100,6 @@ static void ControlTask(void *argument) {
       overrun_reported = true;
     }
     if (s_emergency_stop) {
-      /* 任何未清除的急停标志都优先于正常控制输出。 */
       Motor_StopSafe();
     } else if (lock_app()) {
       float left_m, right_m;
@@ -134,7 +124,6 @@ static void ControlTask(void *argument) {
     }
 #if CAR_HW_ENCODER_BOUND
     if (!control_ok) AppTasks_ReportFault(FAULT_ENCODER_LEFT, 0U);
-    /* 目标明显非零而反馈长期接近零，判定可能堵转或编码器失效。 */
     left_stall_ms = (fabsf(target.left_mps) > 0.10F && fabsf(measured.left_mps) < 0.01F)
                         ? left_stall_ms + CAR_CONTROL_PERIOD_MS : 0U;
     right_stall_ms = (fabsf(target.right_mps) > 0.10F && fabsf(measured.right_mps) < 0.01F)
@@ -159,7 +148,6 @@ static void ControlTask(void *argument) {
 }
 
 static void SupervisorTask(void *argument) {
-  /* 处理按键事件、远程看门狗和可恢复急停，周期为 10 ms。 */
   KeyEvent event;
   uint32_t next = now_ms();
   (void)argument;
@@ -182,7 +170,6 @@ static void SupervisorTask(void *argument) {
 }
 
 static void CommRxTask(void *argument) {
-  /* 只负责从 DMA 环形缓冲取字节并交给协议解析器。 */
   uint8_t bytes[128];
   (void)argument;
   for (;;) {
@@ -195,7 +182,6 @@ static void CommRxTask(void *argument) {
                                            RosUartBsp_RxOverflowCount());
       if ((length != 0U) && lock_app()) {
         uint64_t received = now_us();
-        /* 同一批 DMA 数据使用同一接收时间，协议自身仍保持字节顺序。 */
         for (i = 0U; i < length; ++i) RosLink_ProcessByte(bytes[i], received);
         unlock_app();
       }
@@ -204,7 +190,6 @@ static void CommRxTask(void *argument) {
 }
 
 static void ImuTask(void *argument) {
-  /* 按固定周期读取 IMU；连续失败只标记降级，不在本任务直接关闭电机。 */
   ImuSample sample;
   uint32_t failure_count = 0U;
   uint32_t next = now_ms();
@@ -237,7 +222,6 @@ static void ImuTask(void *argument) {
 }
 
 static void KeyTask(void *argument) {
-  /* 10 ms 扫描按键；K2 在 ARMED 时先执行硬件急停，再投递状态事件。 */
   KeyDebouncer k1, k2;
   KeyEvent event;
   uint32_t next = now_ms();
@@ -270,7 +254,6 @@ static void KeyTask(void *argument) {
 }
 
 static void DisplayTask(void *argument) {
-  /* OLED 刷新只能在本任务执行，避免 I2C 阻塞控制任务。 */
   CarAppSnapshot snapshot;
   uint32_t next = now_ms();
   (void)argument;
@@ -295,7 +278,6 @@ static void DisplayTask(void *argument) {
 }
 
 static void CommTxTask(void *argument) {
-  /* 发送优先级：故障 > ACK/管理响应 > 状态 > 里程计 > IMU > 调试。 */
   uint8_t encoded[UART_PROTOCOL_MAX_FRAME_SIZE];
   uint64_t last_status = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
   uint64_t last_fault = 0U;

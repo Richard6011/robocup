@@ -1,4 +1,3 @@
-/* 差速底盘里程计：编码器提供平移，陀螺仪按配置权重辅助角速度。 */
 #include "odometry_estimator.h"
 
 #include <math.h>
@@ -12,7 +11,6 @@ static bool s_has_previous;
 static OdometryState s_state;
 
 static float wrap_pi(float angle) {
-  /* 将航向限制在 [-pi, pi]，避免长时间运行浮点数不断增大。 */
   while (angle > 3.14159265359F) angle -= 6.28318530718F;
   while (angle < -3.14159265359F) angle += 6.28318530718F;
   return angle;
@@ -43,7 +41,6 @@ void OdometryEstimator_Update(float left_distance_m, float right_distance_m,
   s_state.left_speed_mps = wheel_speed.left_mps;
   s_state.right_speed_mps = wheel_speed.right_mps;
   if (!s_has_previous) {
-    /* 第一次采样只建立基准，不把上电前的累计距离当作本次位移。 */
     s_previous_left_m = left_distance_m;
     s_previous_right_m = right_distance_m;
     s_has_previous = true;
@@ -58,18 +55,15 @@ void OdometryEstimator_Update(float left_distance_m, float right_distance_m,
     return;
   }
   ds = (dl + dr) * 0.5F;
-  /* 差速模型：两轮平均距离是车体平移，差值除以轮距是编码器角增量。 */
   encoder_dtheta = (dr - dl) / s_config->wheel_base_m;
   if (imu_valid && isfinite(gyro_z_radps)) {
     dtheta = (s_gyro_weight * gyro_z_radps * dt_s) +
              ((1.0F - s_gyro_weight) * encoder_dtheta);
     s_state.status_flags = ODOM_STATUS_VALID | ODOM_STATUS_IMU_FUSED;
   } else {
-    /* IMU 不可用时仍保持编码器里程计运行，并向上位机标记降级。 */
     dtheta = encoder_dtheta;
     s_state.status_flags = ODOM_STATUS_VALID | ODOM_STATUS_DEGRADED_IMU;
   }
-  /* 使用本次转角中点航向积分 x/y，减小转弯时的离散化误差。 */
   midpoint = s_state.yaw_rad + (dtheta * 0.5F);
   s_state.x_m += ds * cosf(midpoint);
   s_state.y_m += ds * sinf(midpoint);

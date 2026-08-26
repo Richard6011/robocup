@@ -17,7 +17,6 @@ static bool s_ready;
 
 static bool transfer_register(uint8_t reg, const uint8_t *write_data,
                               uint8_t *read_data, size_t length, bool read) {
-  /* SPI 读操作首字节为寄存器地址 | 0x80，返回数据从 rx[1] 开始。 */
   uint8_t tx[16] = {0U};
   uint8_t rx[16] = {0U};
   size_t i;
@@ -75,7 +74,7 @@ bool ICM42688_Init(const Icm42688Bus *bus) {
     return false;
   }
 
-  /* 配置 200 Hz ODR、陀螺仪 ±2000 dps、加速度计 ±4 g。 */
+  /* 200 Hz ODR; gyro +/-2000 dps and accelerometer +/-4 g. */
   if (!write_register(ICM42688_REG_GYRO_CONFIG0, 0x07U) ||
       !write_register(ICM42688_REG_ACCEL_CONFIG0, 0x47U) ||
       !write_register(ICM42688_REG_PWR_MGMT0, 0x0FU)) {
@@ -130,7 +129,7 @@ bool ICM42688_Calibrate(const ImuSample *samples, size_t count,
     calibration->accel_bias_mps2[axis] /= (float)count;
     calibration->gyro_bias_radps[axis] /= (float)count;
   }
-  /* 水平静止时 Z 轴应保留 +1 g，因此只扣除额外线性偏置。 */
+  /* A stationary, level unit should retain +1 g on Z. */
   calibration->accel_bias_mps2[2] -= 9.80665F;
   return true;
 }

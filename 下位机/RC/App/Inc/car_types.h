@@ -1,4 +1,3 @@
-/* 整车公共数据类型：状态、底盘参数、远程速度和传感器快照。 */
 #ifndef CAR_TYPES_H
 #define CAR_TYPES_H
 
@@ -7,10 +6,11 @@
 #include <stdint.h>
 
 typedef enum {
-  REMOTE_DISABLED = 0, /* 上电/故障恢复后的安全状态，电机禁止输出。 */
-  REMOTE_READY,        /* K2 已物理使能，等待上位机 ARM。 */
-  REMOTE_ARMED,        /* 接受 CMD_VEL 并允许进入速度控制环。 */
-  REMOTE_FAULT         /* 锁存故障，必须按规定流程人工恢复。 */
+  REMOTE_DISCONNECTED = 0,
+  REMOTE_DISARMED,
+  REMOTE_ARM_PENDING,
+  REMOTE_ARMED,
+  REMOTE_FAULT
 } RemoteControlState;
 
 typedef struct { float left_mps; float right_mps; } WheelSpeed;
@@ -26,17 +26,17 @@ typedef struct {
 } ChassisConfig;
 
 typedef struct {
-  /* 线速度和角速度均采用 ROS SI 单位。 */
+  uint32_t arm_token;
   float linear_x_mps;
   float angular_z_radps;
   uint64_t received_us;
 } RemoteVelocityCommand;
 
 enum {
-  ODOM_STATUS_VALID = 1UL << 0,             /* 本次里程计更新有效。 */
-  ODOM_STATUS_IMU_FUSED = 1UL << 1,         /* 融合了陀螺仪角速度。 */
-  ODOM_STATUS_DEGRADED_IMU = 1UL << 2,     /* IMU 不可用，退化为编码器。 */
-  ODOM_STATUS_COMMAND_SATURATED = 1UL << 3 /* 命令曾被限幅。 */
+  ODOM_STATUS_VALID = 1UL << 0,
+  ODOM_STATUS_IMU_FUSED = 1UL << 1,
+  ODOM_STATUS_DEGRADED_IMU = 1UL << 2,
+  ODOM_STATUS_COMMAND_SATURATED = 1UL << 3
 };
 
 typedef struct {
@@ -54,10 +54,10 @@ typedef struct {
 } OdometryState;
 
 enum {
-  IMU_STATUS_VALID = 1UL << 0,              /* 最近一次采样有效。 */
-  IMU_STATUS_CALIBRATING = 1UL << 1,       /* 正在静止校准。 */
-  IMU_STATUS_CALIBRATED = 1UL << 2,        /* 零偏校准完成。 */
-  IMU_STATUS_NOT_FOR_NAVIGATION = 1UL << 3 /* 仅调试，禁止用于导航。 */
+  IMU_STATUS_VALID = 1UL << 0,
+  IMU_STATUS_CALIBRATING = 1UL << 1,
+  IMU_STATUS_CALIBRATED = 1UL << 2,
+  IMU_STATUS_NOT_FOR_NAVIGATION = 1UL << 3
 };
 
 typedef struct {

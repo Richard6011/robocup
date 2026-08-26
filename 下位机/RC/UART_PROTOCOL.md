@@ -1,6 +1,6 @@
 # STM32H743 与 ROS 2 上位机 UART 协议
 
-本文档定义 RK3588/ROS 2 上位机与 STM32H743 下位机之间的二进制串口协议。当前固件版本为 **v1.2.4**，HELLO中的协议标识为 **1**。
+本文档定义 RK3588/ROS 2 上位机与 STM32H743 下位机之间的精简二进制协议。当前协议版本为 **2**。
 
 ## 1. 串口连接
 
@@ -17,7 +17,7 @@
 
 ## 2. 帧格式
 
-线上每一帧严格采用以下格式，帧中不包含序号：
+线上每一帧严格采用以下格式，不使用COBS，不使用结束符，也不包含序号：
 
 ```text
 55 AA | TYPE | LENGTH | PAYLOAD | CRC8
@@ -129,7 +129,7 @@ READ_CRC:
     最后回到WAIT_55
 ```
 
-UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必须保持跨DMA通知的状态。当前固件的帧内字节超时为20ms；CRC错误、非法长度、UART溢出或超时后，重新搜索下一组 `55 AA`。
+UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必须保持跨DMA通知的状态。CRC错误、非法长度、UART溢出或接收超时后，重新搜索下一组 `55 AA`。
 
 由于本协议没有序号：
 
@@ -137,7 +137,7 @@ UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必
 - `CMD_VEL`采用“最后收到的有效值覆盖旧值”。
 - 上位机不要重发非幂等管理命令。
 - 同一时刻只发送一个需要ACK的管理请求，收到响应或超时后再发下一个。
-- 串口保持有序传输；安全由K2物理使能、READY/ARMED状态和250 ms命令看门狗保证。
+- 串口保持有序传输；安全仍由ARM token、K2确认和250 ms命令看门狗保证。
 
 ## 5. 消息ID
 
@@ -147,16 +147,16 @@ UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必
 | `0x02` | `TIME_SYNC_REQ` | 主机→MCU | 8 | 按需 |
 | `0x10` | `ARM_REQUEST` | 主机→MCU | 4 | 请求使能 |
 | `0x11` | `DISARM` | 主机→MCU | 0 | 停车 |
-| `0x12` | `CMD_VEL` | 主机→MCU | 8 | 50 Hz |
+| `0x12` | `CMD_VEL` | 主机→MCU | 12 | 50 Hz |
 | `0x13` | `RESET_ODOM` | 主机→MCU | 0 | 按需 |
 | `0x14` | `CLEAR_FAULT_REQUEST` | 主机→MCU | 0 | 按需 |
-| `0x80` | `ACK` | MCU→主机 | 2 | 命令响应 |
+| `0x80` | `ACK` | MCU→主机 | 6 | 命令响应 |
 | `0x81` | `HELLO_INFO` | MCU→主机 | 16 | HELLO响应 |
 | `0x82` | `TIME_SYNC_RESP` | MCU→主机 | 24 | 时间同步响应 |
 | `0x90` | `ODOM_STATE` | MCU→主机 | 52 | 50 Hz |
 | `0x91` | `IMU_STATE` | MCU→主机 | 44 | 200 Hz |
 | `0x92` | `IMU_DEBUG` | MCU→主机 | 24 | 20 Hz，可丢弃 |
-| `0x93` | `SYSTEM_STATUS` | MCU→主机 | 32 | 10 Hz |
+| `0x93` | `SYSTEM_STATUS` | MCU→主机 | 36 | 10 Hz |
 | `0x94` | `FAULT_EVENT` | MCU→主机 | 12 | 故障时 |
 
 ## 6. 主机到MCU消息
@@ -165,18 +165,18 @@ UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必
 
 | 偏移 | 类型 | 字段 |
 |---:|---|---|
-| 0 | `uint8` | 协议标识，当前必须为1 |
+| 0 | `uint8` | 协议版本，当前必须为2 |
 
 完整HELLO请求黄金帧：
 
 ```text
-55 AA 01 01 01 79
+55 AA 01 01 02 70
 ```
 
 其中CRC8计算范围为：
 
 ```text
-01 01 01
+01 01 02
 ```
 
 ### `TIME_SYNC_REQ` (`0x02`)
@@ -191,42 +191,41 @@ UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必
 |---:|---|---|
 | 0 | `uint32` | 本次HELLO返回的`boot_id` |
 
-配置有效且当前状态为`READY`时，MCU直接进入`ARMED`并返回 `ACK_OK`。物理使能必须先由K2短按完成，进入`READY`。
+配置有效时，MCU返回 `ACK_PENDING` 并打开10 s的K2确认窗口。K2确认后，新的ARM token通过 `SYSTEM_STATUS` 上报。
 
 ### `DISARM` (`0x11`)
 
-Payload为空。收到后立即清零目标速度、关闭电机并回到`READY`。如果当前为`DISABLED`，状态保持`DISABLED`。
+Payload为空。收到后立即清零目标速度、关闭电机并使token失效。
 
 ### `CMD_VEL` (`0x12`)
 
 | 偏移 | 类型 | 字段 | 单位 |
 |---:|---|---|---|
-| 0 | `float32` | `linear_x_mps` | m/s |
-| 4 | `float32` | `angular_z_radps` | rad/s |
+| 0 | `uint32` | `arm_token` | — |
+| 4 | `float32` | `linear_x_mps` | m/s |
+| 8 | `float32` | `angular_z_radps` | rad/s |
 
-完整零速度示例：
+完整零速度示例，token为 `0x12345678`：
 
 ```text
-55 AA 12 08 00 00 00 00 00 00 00 00 83
+55 AA 12 0C 78 56 34 12 00 00 00 00 00 00 00 00 CD
 ```
 
 要求：
 
 - 正常发送频率50 Hz。
 - 250 ms没有有效命令立即停车并锁存通信超时故障。
-- 长度错误、NaN或Inf不进入控制环。
+- token错误、长度错误、NaN或Inf不进入控制环。
 - 超范围但有限的速度按相同比例缩放左右轮，保持曲率。
 - 正常CMD不逐帧ACK，只有错误时返回ACK。
 
 ### `RESET_ODOM` (`0x13`)
 
-Payload为空。仅在`DISABLED`或`READY`状态接受。
+Payload为空。仅在未ARM状态接受。
 
 ### `CLEAR_FAULT_REQUEST` (`0x14`)
 
-Payload为空。它只表达上位机清故障意图；故障源消失后仍需长按K2确认，之后回到`DISABLED`，必须再次短按K2进入`READY`并重新ARM。
-
-K2短按的含义由当前状态决定：`DISABLED`→`READY`，`ARMED`→安全停车并`READY`；`FAULT`状态使用K2长按执行故障恢复。
+Payload为空。它只表达上位机清故障意图；故障源消失后仍需长按K2确认，之后必须重新ARM。
 
 ## 7. MCU到主机消息
 
@@ -236,18 +235,21 @@ K2短按的含义由当前状态决定：`DISABLED`→`READY`，`ARMED`→安全
 |---:|---|---|
 | 0 | `uint8` | 被响应的消息类型 |
 | 1 | `uint8` | 结果码 |
+| 2 | `uint32` | 当前ARM token，无有效token时为0 |
 
 结果码：
 
 | 值 | 名称 |
 |---:|---|
 | 0 | `ACK_OK` |
-| 1 | `ACK_DENIED_STATE` |
-| 2 | `ACK_DENIED_CONFIG` |
-| 3 | `ACK_BAD_PAYLOAD` |
-| 4 | `ACK_UNSUPPORTED` |
-| 5 | `ACK_BUSY` |
-| 6 | `ACK_VERSION_MISMATCH` |
+| 1 | `ACK_PENDING` |
+| 2 | `ACK_DENIED_STATE` |
+| 3 | `ACK_DENIED_CONFIG` |
+| 4 | `ACK_BAD_PAYLOAD` |
+| 5 | `ACK_BAD_TOKEN` |
+| 6 | `ACK_UNSUPPORTED` |
+| 7 | `ACK_BUSY` |
+| 8 | `ACK_VERSION_MISMATCH` |
 
 由于没有序号，上位机按“被响应的消息类型”匹配ACK，不能并行发送两个相同类型的管理请求。
 
@@ -326,8 +328,9 @@ Capabilities bit0～3依次表示电机、编码器、IMU、OLED后端已绑定�
 | 20 | `uint32` | format_errors |
 | 24 | `uint32` | rx_overflows |
 | 28 | `uint32` | tx_drops |
+| 32 | `uint32` | arm_token |
 
-远程状态：0 `DISABLED`、1 `READY`、2 `ARMED`、3 `FAULT`。
+远程状态：0 DISCONNECTED、1 DISARMED、2 ARM_PENDING、3 ARMED、4 FAULT。
 
 ### `FAULT_EVENT` (`0x94`)
 
@@ -359,23 +362,10 @@ Capabilities bit0～3依次表示电机、编码器、IMU、OLED后端已绑定�
 - 错误Payload长度：返回 `ACK_BAD_PAYLOAD`。
 - UART DMA溢出：电机安全停止并锁存UART接收溢出故障。
 - 版本不兼容：允许返回HELLO信息，但禁止ARM。
-- 链路重连或MCU复位：重新执行HELLO，并在READY状态重新发送ARM_REQUEST。
+- 链路重连或MCU复位：旧boot_id和ARM token失效，重新执行HELLO和ARM。
 
-CRC错误黄金帧：以下零速度帧将首个Payload字节改为`01`，但故意保留原CRC `83`，接收端必须丢弃：
+CRC错误黄金帧：以下帧把token首字节从`78`改成`79`，但故意保留原CRC `CD`，接收端必须丢弃：
 
 ```text
-55 AA 12 08 01 00 00 00 00 00 00 00 83
+55 AA 12 0C 79 56 34 12 00 00 00 00 00 00 00 00 CD
 ```
-
-## 10. 固件实现位置
-
-| 内容 | 文件 |
-|---|---|
-| 帧结构、消息ID、CRC8接口 | `Components/Inc/uart_protocol.h` |
-| CRC8、编码器和接收状态机 | `Components/Src/uart_protocol.c` |
-| HELLO、ARM、CMD和遥测消息组包 | `App/Src/ros_link.c` |
-| USART3 DMA环形接收和DMA发送 | `BSP/Src/ros_uart_bsp.c` |
-| 协议单元测试 | `Tests/test_algorithms.c` |
-| 黄金帧生成器 | `Tests/protocol_vectors.c` |
-
-协议字段发生变化时，应同时修改上述代码、本文档和黄金帧测试，不能只修改上位机或下位机的一端。

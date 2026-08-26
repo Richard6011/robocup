@@ -1,5 +1,5 @@
 {
-    "python.analysis.stubPath": "C:\\Users\\Rykii\\.kendryte\\k230_canmv_pylance\\46b3cd916bfd6e29\\typings",
+    "python.analysis.stubPath": "C:\\Users\\Rykii\\.kendryte\\k230_canmv_pylance\\f052e1d690021350\\typings",
     "cmake.cmakePath": "cube-cmake",
     "cmake.configureArgs": [
         "-DCMAKE_COMMAND=cube-cmake"
