@@ -308,11 +308,10 @@ static void DisplayTask(void *argument) {
 }
 
 static void CommTxTask(void *argument) {
-  /* 发送优先级：故障 > ACK/管理响应 > 状态 > 里程计 > IMU > 调试。 */
+  /* 发送优先级：ACK/管理响应 > 状态 > 里程计 > IMU > 调试。
+   * 故障码由 SYSTEM_STATUS 周期携带，避免维护独立事件帧。 */
   uint8_t encoded[UART_PROTOCOL_MAX_FRAME_SIZE];
   uint64_t last_status = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
-  uint64_t last_fault = 0U;
-  FaultCode last_fault_code = FAULT_NONE;
   (void)argument;
   for (;;) {
     CarAppSnapshot snapshot;
@@ -330,12 +329,7 @@ static void CommTxTask(void *argument) {
       continue;
     }
     CarApp_GetSnapshot(&snapshot, current);
-    if ((snapshot.fault.code != FAULT_NONE) &&
-        ((snapshot.fault.code != last_fault_code) || (current - last_fault >= 1000000ULL))) {
-      built = RosLink_BuildFault(&snapshot, current, encoded, sizeof(encoded), &length);
-      last_fault = current;
-      last_fault_code = snapshot.fault.code;
-    } else if (RosLink_BuildPending(current, encoded, sizeof(encoded), &length)) {
+    if (RosLink_BuildPending(current, encoded, sizeof(encoded), &length)) {
       built = true;
     } else if (current - last_status >= 100000ULL) {
       built = RosLink_BuildStatus(&snapshot, current, RosUartBsp_RxOverflowCount(),

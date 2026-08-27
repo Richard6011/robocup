@@ -15,20 +15,15 @@
 
 typedef enum {
   UART_MSG_HELLO_REQ = 0x01,          /* 主机 -> MCU：协议版本握手。 */
-  UART_MSG_TIME_SYNC_REQ = 0x02,      /* 主机 -> MCU：时间同步请求。 */
   UART_MSG_ARM_REQUEST = 0x10,        /* 主机 -> MCU：请求进入 ARMED。 */
   UART_MSG_DISARM = 0x11,             /* 主机 -> MCU：立即停车并解除运行。 */
   UART_MSG_CMD_VEL = 0x12,            /* 主机 -> MCU：线速度/角速度命令。 */
-  UART_MSG_RESET_ODOM = 0x13,         /* 主机 -> MCU：复位里程计原点。 */
-  UART_MSG_CLEAR_FAULT_REQUEST = 0x14,/* 主机 -> MCU：表达清故障意图。 */
   UART_MSG_ACK = 0x80,                /* MCU -> 主机：管理命令结果。 */
-  UART_MSG_HELLO_INFO = 0x81,         /* MCU -> 主机：版本和能力信息。 */
-  UART_MSG_TIME_SYNC_RESP = 0x82,     /* MCU -> 主机：时间同步响应。 */
-  UART_MSG_ODOM_STATE = 0x90,          /* MCU -> 主机：编码器/融合里程计。 */
+  UART_MSG_HELLO_INFO = 0x81,         /* MCU -> 主机：协议、能力和状态信息。 */
+  UART_MSG_ODOM_STATE = 0x90,         /* MCU -> 主机：编码器/融合里程计。 */
   UART_MSG_IMU_STATE = 0x91,          /* MCU -> 主机：IMU 和姿态状态。 */
   UART_MSG_IMU_DEBUG = 0x92,          /* MCU -> 主机：不可导航的惯性调试量。 */
-  UART_MSG_SYSTEM_STATUS = 0x93,      /* MCU -> 主机：状态、统计和故障码。 */
-  UART_MSG_FAULT_EVENT = 0x94         /* MCU -> 主机：故障事件。 */
+  UART_MSG_SYSTEM_STATUS = 0x93       /* MCU -> 主机：状态、统计和故障码。 */
 } UartMessageType;
 
 typedef enum {

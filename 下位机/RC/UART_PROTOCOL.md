@@ -1,23 +1,26 @@
 # STM32H743 与 ROS 2 上位机 UART 协议
 
-本文档定义 RK3588/ROS 2 上位机与 STM32H743 下位机之间的二进制串口协议。当前固件版本为 **v1.2.5**，HELLO中的协议标识为 **1**。
+本文档定义 RK3588/ROS 2 上位机与 STM32H743 下位机之间的当前 UART 协议。当前固件版本为 **v1.2.12**，协议标识为 **1**。固件版本号只用于构建和现场记录，不放入 `HELLO_INFO` Payload。
+
+各消息的业务解释、状态约束和上位机处理建议见 [UART_MESSAGES.md](UART_MESSAGES.md)。
 
 ## 1. 串口连接
 
 | 项目 | 配置 |
 |---|---|
-| STM32外设 | USART3 |
-| STM32 TX | PD8，接对方RX |
-| STM32 RX | PD9，接对方TX |
+| STM32 外设 | USART3 |
+| STM32 TX | PD8，连接上位机 RX |
+| STM32 RX | PD9，连接上位机 TX |
 | 波特率 | 921600 baud |
-| 格式 | 8N1，无硬件流控 |
+| 格式 | 8 数据位、无校验、1 停止位（8N1） |
+| 流控 | 无硬件流控 |
 | 电平 | 3.3 V TTL |
 
-两端必须共地。不得直接连接RS-232电平，也不得让5 V TTL发送端直接驱动STM32 RX。
+两端必须共地。不得把 RS-232 电平直接接入 MCU，也不得让 5 V TTL TX 直接驱动 PD9。使用 USB-UART 转换器时，应选择 3.3 V 逻辑电平并确认转换器 TX/RX 交叉连接。
 
 ## 2. 帧格式
 
-线上每一帧严格采用以下格式，帧中不包含序号：
+每帧严格采用以下格式，不含序号和通用时间戳：
 
 ```text
 55 AA | TYPE | LENGTH | PAYLOAD | CRC8
@@ -25,64 +28,40 @@
 
 | 偏移 | 长度 | 字段 | 说明 |
 |---:|---:|---|---|
-| 0 | 1 | 帧头1 | 固定 `0x55` |
-| 1 | 1 | 帧头2 | 固定 `0xAA` |
-| 2 | 1 | `TYPE` | 消息类型 |
-| 3 | 1 | `LENGTH` | Payload字节数 |
-| 4 | N | `PAYLOAD` | 消息数据，允许包含任意字节 |
-| 4+N | 1 | `CRC8` | CRC-8/ATM校验值 |
+| 0 | 1 | `SYNC1` | 固定 `0x55` |
+| 1 | 1 | `SYNC2` | 固定 `0xAA` |
+| 2 | 1 | `TYPE` | 消息类型 ID |
+| 3 | 1 | `LENGTH` | Payload 字节数 |
+| 4 | N | `PAYLOAD` | 业务数据，可包含任意字节 |
+| 4+N | 1 | `CRC8` | CRC-8/ATM 校验值 |
 
-总帧长为：
+总帧长为 `N + 5` 字节。`LENGTH` 只计算 Payload，当前最大值为 128。整数和浮点字段均逐字节序列化：多字节整数使用小端序，`float32` 使用 IEEE-754 单精度小端格式；禁止直接发送 C 结构体。
 
-```text
-N + 5 字节
-```
+帧中出现 `55 AA` 不会打断当前帧，接收端必须根据 `LENGTH` 读取固定数量的 Payload 字节。协议无消息序号，因此不提供丢包编号或重复检测；`CMD_VEL` 始终采用最新有效值覆盖旧值。
 
-规则：
+## 3. CRC-8
 
-- `LENGTH`只表示Payload长度，不包括帧头、TYPE、LENGTH或CRC8。
-- 当前固件限制 `LENGTH <= 128`。
-- 多字节整数使用小端序。
-- 浮点数使用IEEE-754 `float32`，小端传输。
-- Payload中出现 `55 AA` 不表示新帧；接收端在读取一帧时严格按照LENGTH取数据。
-- 协议不包含通用时间戳。只有确实需要时间的消息在自己的Payload中定义时间字段。
-
-## 3. CRC8
-
-使用CRC-8/ATM，也称CRC-8/SMBUS：
+使用 CRC-8/ATM（CRC-8/SMBUS）：
 
 | 参数 | 值 |
 |---|---|
-| 多项式 | `0x07`，即 x⁸+x²+x+1 |
+| 多项式 | `0x07`（x⁸+x²+x+1） |
 | 初值 | `0x00` |
-| 输入反射 | 否 |
-| 输出反射 | 否 |
+| 输入/输出反射 | 均否 |
 | 最终异或 | `0x00` |
 | 检查值 | `CRC8("123456789") = 0xF4` |
 
-校验范围为：
-
-```text
-TYPE + LENGTH + PAYLOAD
-```
-
-帧头 `55 AA` 不参与CRC计算。
-
-参考C实现：
+CRC 计算范围是 `TYPE + LENGTH + PAYLOAD`，帧头 `55 AA` 不参与计算。
 
 ```c
 uint8_t crc8(const uint8_t *data, size_t length)
 {
     uint8_t crc = 0;
-
     while (length--) {
         crc ^= *data++;
-        for (uint8_t bit = 0; bit < 8; ++bit) {
-            if (crc & 0x80)
-                crc = (uint8_t)((crc << 1) ^ 0x07);
-            else
-                crc <<= 1;
-        }
+        for (uint8_t bit = 0; bit < 8; ++bit)
+            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07)
+                                : (uint8_t)(crc << 1);
     }
     return crc;
 }
@@ -90,292 +69,199 @@ uint8_t crc8(const uint8_t *data, size_t length)
 
 ## 4. 接收状态机
 
-推荐使用六个状态：
+推荐状态：`WAIT_55`、`WAIT_AA`、`READ_TYPE`、`READ_LENGTH`、`READ_PAYLOAD`、`READ_CRC`。
 
 ```text
-WAIT_55
-WAIT_AA
-READ_TYPE
-READ_LENGTH
-READ_PAYLOAD
-READ_CRC
+WAIT_55:      收到55 -> WAIT_AA
+WAIT_AA:      收到AA -> READ_TYPE；收到55保持；其他回WAIT_55
+READ_TYPE:    保存TYPE -> READ_LENGTH
+READ_LENGTH:  LENGTH>128丢弃并回WAIT_55；LENGTH=0 -> READ_CRC；否则 -> READ_PAYLOAD
+READ_PAYLOAD: 读取LENGTH字节 -> READ_CRC
+READ_CRC:     CRC正确则分发；错误则丢弃；最后回WAIT_55
 ```
 
-伪代码：
+DMA 可以一次交付半帧、多帧或任意字节段，解析器必须跨 DMA 通知保存状态。当前固件半帧字节间超时为 20 ms；CRC 错误、非法长度、UART 溢出或超时后重新搜索 `55 AA`。管理命令应串行发送：同一时刻只保留一个等待 ACK 的请求。
 
-```text
-WAIT_55:
-    收到55 -> WAIT_AA
+## 5. 消息 ID 与 Payload 长度
 
-WAIT_AA:
-    收到AA -> READ_TYPE
-    收到55 -> 保持WAIT_AA
-    其他   -> WAIT_55
-
-READ_TYPE:
-    保存TYPE -> READ_LENGTH
-
-READ_LENGTH:
-    LENGTH > 128 -> 丢弃并回到WAIT_55
-    LENGTH = 0   -> READ_CRC
-    否则         -> READ_PAYLOAD
-
-READ_PAYLOAD:
-    严格读取LENGTH个字节 -> READ_CRC
-
-READ_CRC:
-    CRC正确 -> 分发完整消息
-    CRC错误 -> 丢弃
-    最后回到WAIT_55
-```
-
-UART DMA可以一次交付半帧、多帧或任意字节段，因此解析器必须保持跨DMA通知的状态。当前固件的帧内字节超时为20ms；CRC错误、非法长度、UART溢出或超时后，重新搜索下一组 `55 AA`。
-
-由于本协议没有序号：
-
-- 不检测重复包和丢包编号。
-- `CMD_VEL`采用“最后收到的有效值覆盖旧值”。
-- 上位机不要重发非幂等管理命令。
-- 同一时刻只发送一个需要ACK的管理请求，收到响应或超时后再发下一个。
-- 串口保持有序传输；安全由K2物理使能、READY/ARMED状态和250 ms命令看门狗保证。
-
-## 5. 消息ID
-
-| ID | 名称 | 方向 | Payload长度 | 触发/频率 |
+| ID | 名称 | 方向 | Payload 长度 | 触发/频率 |
 |---:|---|---|---:|---|
 | `0x01` | `HELLO_REQ` | 主机→MCU | 1 | 建链 |
-| `0x02` | `TIME_SYNC_REQ` | 主机→MCU | 8 | 按需 |
-| `0x10` | `ARM_REQUEST` | 主机→MCU | 4 | 请求使能 |
-| `0x11` | `DISARM` | 主机→MCU | 0 | 停车 |
+| `0x10` | `ARM_REQUEST` | 主机→MCU | 4 | 请求进入 ARMED |
+| `0x11` | `DISARM` | 主机→MCU | 0 | 主动停车 |
 | `0x12` | `CMD_VEL` | 主机→MCU | 8 | 50 Hz |
-| `0x13` | `RESET_ODOM` | 主机→MCU | 0 | 按需 |
-| `0x14` | `CLEAR_FAULT_REQUEST` | 主机→MCU | 0 | 按需 |
-| `0x80` | `ACK` | MCU→主机 | 2 | 命令响应 |
-| `0x81` | `HELLO_INFO` | MCU→主机 | 16 | HELLO响应 |
-| `0x82` | `TIME_SYNC_RESP` | MCU→主机 | 24 | 时间同步响应 |
-| `0x90` | `ODOM_STATE` | MCU→主机 | 52 | 50 Hz |
-| `0x91` | `IMU_STATE` | MCU→主机 | 44 | 200 Hz |
-| `0x92` | `IMU_DEBUG` | MCU→主机 | 24 | 20 Hz，可丢弃 |
-| `0x93` | `SYSTEM_STATUS` | MCU→主机 | 32 | 10 Hz |
-| `0x94` | `FAULT_EVENT` | MCU→主机 | 12 | 故障时 |
+| `0x80` | `ACK` | MCU→主机 | 2 | 管理命令响应；错误 CMD |
+| `0x81` | `HELLO_INFO` | MCU→主机 | 7 | HELLO 响应 |
+| `0x90` | `ODOM_STATE` | MCU→主机 | 21 | 50 Hz |
+| `0x91` | `IMU_STATE` | MCU→主机 | 29 | 200 Hz |
+| `0x92` | `IMU_DEBUG` | MCU→主机 | 21 | 20 Hz，可丢弃 |
+| `0x93` | `SYSTEM_STATUS` | MCU→主机 | 7 | 10 Hz |
 
-## 6. 主机到MCU消息
+当前消息集合以本表为准。故障码和故障状态通过 `SYSTEM_STATUS` 周期上报；实体 K2 负责故障恢复确认。
 
-### `HELLO_REQ` (`0x01`)
+## 6. 主机发送消息
 
-| 偏移 | 类型 | 字段 |
-|---:|---|---|
-| 0 | `uint8` | 协议标识，当前必须为1 |
+### 6.1 `HELLO_REQ`（`0x01`）
 
-完整HELLO请求黄金帧：
+Payload：
+
+| 偏移 | 长度 | 类型 | 字段 |
+|---:|---:|---|---|
+| 0 | 1 | `uint8` | `protocol_id`，当前必须为 1 |
+
+完整黄金帧：`55 AA 01 01 01 79`。协议匹配时 MCU 记录链路活动并排队 `HELLO_INFO`；不匹配时仍返回 `HELLO_INFO`，另返回 `ACK_VERSION_MISMATCH`，但禁止 ARM。
+
+### 6.2 `ARM_REQUEST`（`0x10`）
+
+| 偏移 | 长度 | 类型 | 字段 |
+|---:|---:|---|---|
+| 0 | 4 | `uint32` | 最近 `HELLO_INFO` 中的 `boot_id` |
+
+只有完成兼容 HELLO、K2 已短按进入 `READY`、没有故障、硬件及机械配置有效时才进入 `ARMED`。上位机必须以 `ARM_REQUEST` 返回的 ACK 结果判断是否成功：`ACK_OK` 表示允许 ARM，`ACK_DENIED_CONFIG` 表示配置不允许，`ACK_DENIED_STATE` 表示状态或会话条件不允许。ARM 不会让电机自动转动，但随后必须立即以 50 Hz 发送 `CMD_VEL`（包括零速度）。
+
+### 6.3 `DISARM`（`0x11`）
+
+Payload 必须为空。MCU 清零目标速度、清 PID 积分、调用 `Motor_StopSafe()` 并返回 `ACK_OK`；`ARMED` 回到 `READY`，其他安全状态保持不变。故障状态仍保持故障，DISARM 不清故障。
+
+### 6.4 `CMD_VEL`（`0x12`）
+
+| 偏移 | 长度 | 类型 | 字段 | 单位 |
+|---:|---:|---|---|---|
+| 0 | 4 | `float32` | `linear_x_mps` | m/s |
+| 4 | 4 | `float32` | `angular_z_radps` | rad/s |
+
+`linear.x` 正值向前，`angular.z` 正值左转。完整零速度黄金帧：`55 AA 12 08 00 00 00 00 00 00 00 00 83`。
+
+Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环；有效但超范围的速度按相同比例缩放以保持曲率。合法高速命令不逐帧 ACK，仅错误时返回 `ACK`。250 ms 未收到成功命令时立即安全停车并锁存 `FAULT_COMM_TIMEOUT`。
+
+## 7. MCU 发送消息
+
+### 7.1 `ACK`（`0x80`）
+
+| 偏移 | 长度 | 类型 | 字段 |
+|---:|---:|---|---|
+| 0 | 1 | `uint8` | `request_type`，被响应的消息 ID |
+| 1 | 1 | `uint8` | `result`，结果码 |
+
+结果码：`0 ACK_OK`、`1 ACK_DENIED_STATE`、`2 ACK_DENIED_CONFIG`、`3 ACK_BAD_PAYLOAD`、`4 ACK_UNSUPPORTED`、`5 ACK_BUSY`、`6 ACK_VERSION_MISMATCH`。无序号时主机按 `request_type` 匹配 ACK，并避免并发发送相同类型管理命令。
+
+### 7.2 `HELLO_INFO`（`0x81`，7 字节）
+
+| 偏移 | 长度 | 类型 | 字段 | 说明 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `protocol_id` | MCU 当前协议标识，当前为 1 |
+| 1 | 1 | `uint8` | `capabilities` | 已绑定硬件能力位图 |
+| 2 | 4 | `uint32` | `boot_id` | 本次 MCU 启动标识 |
+| 6 | 1 | `uint8` | `remote_state` | 0 DISABLED、1 READY、2 ARMED、3 FAULT |
+
+`capabilities` 为 8 位位图，bit0～3 依次表示 MOTOR、ENCODER、IMU、OLED 后端已绑定，bit4～7 当前未定义并应忽略。表中 7 字节即为完整 Payload。
+
+### 7.3 `ODOM_STATE`（`0x90`，21 字节）
+
+| 偏移 | 长度 | 类型 | 字段 | 单位 |
+|---:|---:|---|---|---|
+| 0 | 4 | `float32` | `x_m` | m |
+| 4 | 4 | `float32` | `y_m` | m |
+| 8 | 4 | `float32` | `yaw_rad` | rad |
+| 12 | 4 | `float32` | `linear_mps` | m/s |
+| 16 | 4 | `float32` | `angular_radps` | rad/s |
+| 20 | 1 | `uint8` | `status_flags` | 位图 |
+
+编码器累计计数不通过本消息发送；上位机如需轮速或轮关节状态，需要另行增加专用数据接口。`status_flags` 为 8 位位图，bit0 为有效，bit1 为 IMU 融合，bit2 为 IMU 降级，其余位当前保留并应忽略。
+
+### 7.4 `IMU_STATE`（`0x91`，29 字节）
+
+| 偏移 | 长度 | 类型 | 字段 | 单位 |
+|---:|---:|---|---|---|
+| 0/4/8 | 12 | `float32×3` | `accel_x/y/z_mps2` | m/s² |
+| 12/16/20 | 12 | `float32×3` | `gyro_x/y/z_radps` | rad/s |
+| 24 | 4 | `float32` | `relative_yaw_rad` | rad |
+| 28 | 1 | `uint8` | `status_flags` | 位图 |
+
+`status_flags` 为 8 位位图。状态位 bit0 表示数据有效，bit1 表示正在校准，bit2 表示已完成校准，其余位当前保留并应忽略；无磁力计时 yaw 仅为相对航向，允许漂移。
+
+### 7.5 `IMU_DEBUG`（`0x92`，21 字节）
+
+| 偏移 | 长度 | 类型 | 字段 | 单位 |
+|---:|---:|---|---|---|
+| 0/4 | 8 | `float32×2` | `velocity_x/y_mps` | m/s |
+| 8/12 | 8 | `float32×2` | `position_x/y_m` | m |
+| 16 | 4 | `float32` | `relative_yaw_rad` | rad |
+| 20 | 1 | `uint8` | `status_flags` | 位图 |
+
+这是纯加速度积分调试数据，`status_flags` 为 8 位位图，必须带 `NOT_FOR_NAVIGATION` 标志；不得用于 `odom -> base_link`、Nav2 或电机控制。拥堵时可延迟或丢弃。
+
+### 7.6 `SYSTEM_STATUS`（`0x93`，7 字节）
+
+| 偏移 | 长度 | 类型 | 字段 | 单位 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `remote_state` | 枚举 |
+| 1 | 1 | `uint8` | `command_saturated` | bool |
+| 2 | 1 | `uint8` | `fault_code` | 枚举 |
+| 3 | 4 | `uint32` | `communication_errors` | 次 |
+
+该消息采用紧凑的 7 字节布局。`fault_code` 使用 8 位枚举值；当前定义的故障码均不超过 255。`command_saturated` 表示最近一次成功接受的 `CMD_VEL` 是否因速度上限被整体缩放；它不是故障。`communication_errors` 是 MCU 启动以来 `crc_errors`、`format_errors`、接收溢出和发送丢弃次数的汇总值，超过 `uint32` 可表示范围时饱和为 `0xFFFFFFFF`。故障码由该消息周期携带；`remote_state=FAULT` 或 `fault_code!=0` 时上位机应发布 ROS diagnostics ERROR。
+
+## 8. ROS 2 映射
+
+| ROS 2 接口 | UART 消息 | 说明 |
+|---|---|---|
+| `/cmd_vel` | `CMD_VEL` | 发送 `linear.x` 和 `angular.z`，50 Hz |
+| `/wheel/odometry` | `ODOM_STATE` | 发布 `nav_msgs/Odometry` |
+| `/tf`（`odom -> base_link`） | `ODOM_STATE` | 由 x、y、yaw 生成平面 TF |
+| `/imu/data_raw` | `IMU_STATE` | 发布加速度和角速度 |
+| `/imu/data` | `IMU_STATE` | 由相对 yaw 生成姿态；无绝对航向 |
+| `/joint_states` | — | 本版本 ODOM 不含轮计数，暂不直接提供轮关节状态 |
+| `/diagnostics` | `SYSTEM_STATUS` | 周期状态和故障码 |
+
+遵循 ROS REP-103：X 向前、Y 向左、Z 向上，绕 +Z 逆时针为正；所有长度、速度、角速度使用 SI 单位。
+
+## 9. 时序与安全
 
 ```text
+主机                         MCU
+ |--- HELLO_REQ(1) ----------->|
+ |<-- HELLO_INFO(7) ------------|
+ |     操作者短按 K2：DISABLED -> READY
+ |--- ARM_REQUEST(boot_id) ---->|
+ |<-- ACK(ARM_REQUEST, OK) ------|
+ |--- CMD_VEL(v,w) ------------>| 20 ms 一帧
+ |<-- ODOM_STATE ---------------| 20 ms 一帧
+ |<-- IMU_STATE ----------------| 5 ms 一帧
+ |<-- SYSTEM_STATUS ------------| 100 ms 一帧
+```
+
+ARMED 状态下 K2 按下或收到 `DISARM` 立即执行安全停止；故障源消失后必须由实体 K2 长按确认，再重新短按 K2 和 ARM。任何 250 ms 有效命令空窗、UART DMA 溢出、非法命令或电机/编码器安全故障都会停止电机；故障持续情况通过 `SYSTEM_STATUS` 观察。
+
+## 10. 错误处理与测试向量
+
+- CRC 错误：整帧丢弃，不执行命令，也不基于坏 Payload 生成 ACK。
+- 非法长度：丢弃并重新搜索帧头；合法 TYPE 但长度错误返回 `ACK_BAD_PAYLOAD`。
+- 未知 TYPE：返回 `ACK_UNSUPPORTED`（若能可靠解析该帧）。
+- 版本不匹配：允许返回 HELLO_INFO，但禁止 ARM。
+- UART DMA 溢出或半帧超时：记录统计并进入相应安全故障路径。
+- 无序号：主机不要依赖重复检测或 ACK 重放；管理命令必须等待结果。
+
+黄金测试向量：
+
+```text
+# HELLO_REQ(protocol_id=1)
 55 AA 01 01 01 79
-```
 
-其中CRC8计算范围为：
-
-```text
-01 01 01
-```
-
-### `TIME_SYNC_REQ` (`0x02`)
-
-| 偏移 | 类型 | 字段 | 单位 |
-|---:|---|---|---|
-| 0 | `uint64` | `t1_host_ns` | ns |
-
-### `ARM_REQUEST` (`0x10`)
-
-| 偏移 | 类型 | 字段 |
-|---:|---|---|
-| 0 | `uint32` | 本次HELLO返回的`boot_id` |
-
-配置有效且当前状态为`READY`时，MCU直接进入`ARMED`并返回 `ACK_OK`。物理使能必须先由K2短按完成，进入`READY`。
-
-### `DISARM` (`0x11`)
-
-Payload为空。收到后立即清零目标速度、关闭电机并回到`READY`。如果当前为`DISABLED`，状态保持`DISABLED`。
-
-### `CMD_VEL` (`0x12`)
-
-| 偏移 | 类型 | 字段 | 单位 |
-|---:|---|---|---|
-| 0 | `float32` | `linear_x_mps` | m/s |
-| 4 | `float32` | `angular_z_radps` | rad/s |
-
-完整零速度示例：
-
-```text
+# CMD_VEL(linear=0.0, angular=0.0)
 55 AA 12 08 00 00 00 00 00 00 00 00 83
-```
 
-要求：
-
-- 正常发送频率50 Hz。
-- 250 ms没有有效命令立即停车并锁存通信超时故障。
-- 长度错误、NaN或Inf不进入控制环。
-- 超范围但有限的速度按相同比例缩放左右轮，保持曲率。
-- 正常CMD不逐帧ACK，只有错误时返回ACK。
-
-### `RESET_ODOM` (`0x13`)
-
-Payload为空。仅在`DISABLED`或`READY`状态接受。
-
-### `CLEAR_FAULT_REQUEST` (`0x14`)
-
-Payload为空。它只表达上位机清故障意图；故障源消失后仍需长按K2确认，之后回到`DISABLED`，必须再次短按K2进入`READY`并重新ARM。
-
-K2短按的含义由当前状态决定：`DISABLED`→`READY`，`ARMED`→安全停车并`READY`；`FAULT`状态使用K2长按执行故障恢复。
-
-## 7. MCU到主机消息
-
-### `ACK` (`0x80`)
-
-| 偏移 | 类型 | 字段 |
-|---:|---|---|
-| 0 | `uint8` | 被响应的消息类型 |
-| 1 | `uint8` | 结果码 |
-
-结果码：
-
-| 值 | 名称 |
-|---:|---|
-| 0 | `ACK_OK` |
-| 1 | `ACK_DENIED_STATE` |
-| 2 | `ACK_DENIED_CONFIG` |
-| 3 | `ACK_BAD_PAYLOAD` |
-| 4 | `ACK_UNSUPPORTED` |
-| 5 | `ACK_BUSY` |
-| 6 | `ACK_VERSION_MISMATCH` |
-
-由于没有序号，上位机按“被响应的消息类型”匹配ACK，不能并行发送两个相同类型的管理请求。
-
-### `HELLO_INFO` (`0x81`)
-
-| 偏移 | 类型 | 字段 |
-|---:|---|---|
-| 0 | `uint8` | MCU协议版本 |
-| 1/2/3 | `uint8` | 固件major/minor/patch |
-| 4 | `uint32` | capabilities |
-| 8 | `uint32` | 本次启动的`boot_id` |
-| 12 | `uint8` | `config_valid` |
-| 13 | `uint8` | 远程状态 |
-| 14 | `uint8` | 主机请求中的协议版本回显 |
-| 15 | `uint8` | 保留，固定0 |
-
-Capabilities bit0～3依次表示电机、编码器、IMU、OLED后端已绑定。
-
-### `TIME_SYNC_RESP` (`0x82`)
-
-| 偏移 | 类型 | 字段 | 单位 |
-|---:|---|---|---|
-| 0 | `uint64` | `t1_host_ns` | ns |
-| 8 | `uint64` | `t2_mcu_rx_us` | µs |
-| 16 | `uint64` | `t3_mcu_tx_us` | µs |
-
-### `ODOM_STATE` (`0x90`)
-
-| 偏移 | 类型 | 字段 | 单位 |
-|---:|---|---|---|
-| 0 | `int64` | left_ticks | tick |
-| 8 | `int64` | right_ticks | tick |
-| 16 | `float32` | left_speed | m/s |
-| 20 | `float32` | right_speed | m/s |
-| 24 | `float32` | x | m |
-| 28 | `float32` | y | m |
-| 32 | `float32` | yaw | rad |
-| 36 | `float32` | linear_speed | m/s |
-| 40 | `float32` | angular_speed | rad/s |
-| 44 | `float32` | path_length | m |
-| 48 | `uint32` | status_flags | 位标志 |
-
-### `IMU_STATE` (`0x91`)
-
-| 偏移 | 类型 | 字段 | 单位 |
-|---:|---|---|---|
-| 0/4/8 | `float32` | accel x/y/z | m/s² |
-| 12/16/20 | `float32` | gyro x/y/z | rad/s |
-| 24 | `float32` | temperature | °C |
-| 28/32/36 | `float32` | roll/pitch/yaw | rad |
-| 40 | `uint32` | status_flags | 位标志 |
-
-### `IMU_DEBUG` (`0x92`)
-
-| 偏移 | 类型 | 字段 | 单位 |
-|---:|---|---|---|
-| 0/4 | `float32` | velocity x/y | m/s |
-| 8/12 | `float32` | position x/y | m |
-| 16 | `float32` | yaw | rad |
-| 20 | `uint32` | status_flags | 位标志 |
-
-该消息只用于观察纯惯性积分漂移，带 `NOT_FOR_NAVIGATION` 标志，禁止用于ROS导航、`/tf`或电机控制。
-
-### `SYSTEM_STATUS` (`0x93`)
-
-| 偏移 | 类型 | 字段 |
-|---:|---|---|
-| 0 | `uint8` | remote_state |
-| 1 | `uint8` | config_valid |
-| 2 | `uint8` | command_saturated |
-| 3 | `uint8` | 保留 |
-| 4 | `uint32` | fault_code |
-| 8 | `uint32` | uptime_ms |
-| 12 | `uint32` | command_age_ms |
-| 16 | `uint32` | crc_errors |
-| 20 | `uint32` | format_errors |
-| 24 | `uint32` | rx_overflows |
-| 28 | `uint32` | tx_drops |
-
-远程状态：0 `DISABLED`、1 `READY`、2 `ARMED`、3 `FAULT`。
-
-### `FAULT_EVENT` (`0x94`)
-
-| 偏移 | 类型 | 字段 |
-|---:|---|---|
-| 0 | `uint32` | fault_code |
-| 4 | `uint32` | timestamp_ms |
-| 8 | `uint32` | detail |
-
-## 8. ROS 2映射
-
-| ROS 2接口 | 协议消息 |
-|---|---|
-| `/cmd_vel` | `CMD_VEL` |
-| `/wheel/odometry` | `ODOM_STATE` |
-| `/tf`中的`odom -> base_link` | `ODOM_STATE` |
-| `/imu/data_raw` | `IMU_STATE`原始六轴 |
-| `/imu/data` | `IMU_STATE`姿态 |
-| `/joint_states` | 编码器累计tick和轮速 |
-| `/diagnostics` | `SYSTEM_STATUS`、`FAULT_EVENT` |
-
-坐标采用ROS REP-103：X向前、Y向左、Z向上，绕+Z逆时针为正。所有控制和传感器量使用SI单位。
-
-## 9. 错误处理
-
-- CRC错误：整帧丢弃，不执行命令，不发送基于坏帧内容的ACK。
-- 非法长度：丢弃并重新搜索 `55 AA`。
-- 未知TYPE：返回 `ACK_UNSUPPORTED`。
-- 错误Payload长度：返回 `ACK_BAD_PAYLOAD`。
-- UART DMA溢出：电机安全停止并锁存UART接收溢出故障。
-- 版本不兼容：允许返回HELLO信息，但禁止ARM。
-- 链路重连或MCU复位：重新执行HELLO，并在READY状态重新发送ARM_REQUEST。
-
-CRC错误黄金帧：以下零速度帧将首个Payload字节改为`01`，但故意保留原CRC `83`，接收端必须丢弃：
-
-```text
+# CRC 错误：Payload 首字节改为 01，但保留原 CRC 83，必须丢弃
 55 AA 12 08 01 00 00 00 00 00 00 00 83
 ```
 
-## 10. 固件实现位置
+## 11. 固件实现位置
 
 | 内容 | 文件 |
 |---|---|
-| 帧结构、消息ID、CRC8接口 | `Components/Inc/uart_protocol.h` |
+| 帧结构、消息 ID、CRC8 接口 | `Components/Inc/uart_protocol.h` |
 | CRC8、编码器和接收状态机 | `Components/Src/uart_protocol.c` |
-| HELLO、ARM、CMD和遥测消息组包 | `App/Src/ros_link.c` |
-| USART3 DMA环形接收和DMA发送 | `BSP/Src/ros_uart_bsp.c` |
-| 协议单元测试 | `Tests/test_algorithms.c` |
-| 黄金帧生成器 | `Tests/protocol_vectors.c` |
-
-协议字段发生变化时，应同时修改上述代码、本文档和黄金帧测试，不能只修改上位机或下位机的一端。
+| HELLO、ARM、CMD 和遥测组包 | `App/Src/ros_link.c` |
+| USART3 DMA 环形接收和 DMA 发送 | `BSP/Src/ros_uart_bsp.c` |
+| 任务发送调度和故障状态 | `App/Src/app_tasks.c`、`App/Src/car_app.c` |
+| 协议单元测试 | `Tests/test_algorithms.c`、`Tests/protocol_vectors.c` |

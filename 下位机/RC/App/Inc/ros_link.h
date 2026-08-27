@@ -30,8 +30,6 @@ bool RosLink_BuildImuDebug(const CarAppSnapshot *snapshot, uint64_t now_us,
 bool RosLink_BuildStatus(const CarAppSnapshot *snapshot, uint64_t now_us,
                          uint32_t uart_overflows, uint8_t *encoded,
                          size_t capacity, size_t *length);
-bool RosLink_BuildFault(const CarAppSnapshot *snapshot, uint64_t now_us,
-                        uint8_t *encoded, size_t capacity, size_t *length);
 RosLinkStatistics RosLink_GetStatistics(void);
 
 #endif

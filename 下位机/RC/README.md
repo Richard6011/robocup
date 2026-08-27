@@ -1,12 +1,12 @@
 # 侦查机器人下位机
 
-当前版本：`v1.2.5`
+当前版本：`v1.2.12`
 
 本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
 上位机使用RK3588并运行Ubuntu 22.04与ROS 2 Humble，负责视觉感知、任务决策、导航和道路/嫌疑人/物体/涵洞/障碍物识别。下位机不运行ROS或micro-ROS，而是通过稳定的二进制UART协议接收车体速度并回传里程计、IMU和诊断状态。
 
-完整串口协议见 [UART_PROTOCOL.md](UART_PROTOCOL.md)。
+完整串口协议见 [UART_PROTOCOL.md](UART_PROTOCOL.md)，各消息的逐字段说明见 [UART_MESSAGES.md](UART_MESSAGES.md)。
 
 ## 当前状态
 
@@ -23,7 +23,7 @@
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
 | 喇叭、UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
 
-因为电机、编码器和底盘机械参数仍为无效占位值，当前固件会在`HELLO_INFO`中报告`config_valid=0`并拒绝ARM。这是预期的安全行为。
+电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
 远程控制状态为`DISABLED`、`READY`、`ARMED`和`FAULT`四态。上电默认`DISABLED`；K2短按一次进入`READY`；上位机在`READY`状态发送`ARM_REQUEST`后直接进入`ARMED`；ARMED状态下K2短按或串口`DISARM`回到`READY`。
 
@@ -40,6 +40,12 @@
 - 多字节整数和IEEE-754 `float32`均使用小端序。
 - 帧中不包含消息序号。
 - 没有序号时，ACK按请求消息类型匹配，上位机应串行执行管理请求。
+- `HELLO_INFO` Payload为7字节，仅包含协议标识、8位能力位图、`boot_id`和远程状态。
+- `ODOM_STATE` Payload为21字节，`status_flags`为8位位图。
+- `IMU_STATE` Payload为29字节，`status_flags`为8位位图；加速度、角速度和相对yaw仍为`float32`。
+- `IMU_DEBUG` Payload为21字节，`status_flags`为8位位图。
+- `SYSTEM_STATUS` Payload为7字节，`fault_code`为8位，通信错误使用汇总计数。
+- 是否允许ARM只看`ARM_REQUEST`返回的ACK；`ACK_OK`表示成功，`ACK_DENIED_CONFIG`表示配置无效。
 - K2物理使能、READY/ARMED状态和250ms命令看门狗提供运行安全保护。
 
 HELLO请求固定为：
@@ -92,7 +98,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | `ImuTask` | Normal | 5ms | ICM42688读取、校准和姿态估算 |
 | `KeyTask` | BelowNormal | 10ms | K1/K2消抖及物理停止 |
 | `DisplayTask` | BelowNormal | 100ms | OLED状态刷新 |
-| `CommTxTask` | Low | 5ms | ACK、故障和传感器数据上报 |
+| `CommTxTask` | Low | 5ms | ACK、状态和传感器数据上报 |
 | `HeartbeatTask` | Idle | 500ms | 翻转LED0 |
 
 ## 引脚
