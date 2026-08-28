@@ -1,6 +1,6 @@
 # STM32H743VIT6 当前引脚与连接审计
 
-本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.15**。
+本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.16**。
 
 审计依据：`h743_car.ioc`、`Core/Inc/main.h`、`Core/Src/gpio.c`、`Core/Src/stm32h7xx_hal_msp.c`、`Core/Src/main.c`、`BSP/Src/peripherals_bsp.c` 和 `Config/car_config.h`。
 
@@ -19,6 +19,13 @@
 | `PA14` | `SWCLK` | SWD 专用复用 | 由调试器管理 | 调试时钟输入 | 连接 ST-LINK/J-LINK SWCLK | 保留 |
 | `PH0` | `RCC_OSC_IN` | HSE 外部晶振输入 | 由 RCC 管理 | 晶振输入 | 25 MHz 外部晶振 OSC_IN 端 | 已统一为 HSE |
 | `PH1` | `RCC_OSC_OUT` | HSE 外部晶振输出 | 由 RCC 管理 | 晶振输出 | 25 MHz 外部晶振 OSC_OUT 端 | 已统一为 HSE |
+| `PB8` | `I2C1_SCL` | 复用开漏，`AF4` | 内部上拉、极高速度 | MCU时钟输出 | SSD1306 SCL；必须外接上拉到3.3V | 已实现 |
+| `PB9` | `I2C1_SDA` | 复用开漏，`AF4` | 内部上拉、极高速度 | 双向数据 | SSD1306 SDA；必须外接上拉到3.3V | 已实现 |
+| `PE10` | `IMU_INT1` | EXTI上升沿输入 | 无上下拉 | 高电平脉冲有效 | ICM42688 INT1数据就绪 | 已实现 |
+| `PE11` | `IMU_CS` | 推挽输出 | 无上下拉、高速 | 低电平有效；初始化先输出高 | ICM42688 nCS | 已实现 |
+| `PE12` | `SPI4_SCK` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU时钟输出 | ICM42688 SCLK | 已实现 |
+| `PE13` | `SPI4_MISO` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输入 | ICM42688 SDO | 已实现 |
+| `PE14` | `SPI4_MOSI` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输出 | ICM42688 SDI | 已实现 |
 | `PB2` | `RESERVED_W25QXX` | GPIO 输入 | 无上下拉 | 高阻输入 | W25QXX 六根保留信号之一，具体信号待原理图确认 | 保留，不使用 |
 | `PB6` | `RESERVED_W25QXX` | GPIO 输入 | 无上下拉 | 高阻输入 | W25QXX 六根保留信号之一，具体信号待原理图确认 | 保留，不使用 |
 | `PD11` | `RESERVED_W25QXX` | GPIO 输入 | 无上下拉 | 高阻输入 | W25QXX 六根保留信号之一，具体信号待原理图确认 | 保留，不使用 |
@@ -65,6 +72,35 @@
 3. 不得将 RS-232 电平直接接入 PD8/PD9。
 4. 不得让 5 V TTL TX 直接驱动 PD9。
 5. 该 UART 是二进制协议通道，不应混入 `printf` 文本。
+
+### 2.5 PB8/PB9 / SSD1306 I²C1
+
+| SSD1306信号 | MCU引脚 | 连接要求 |
+|---|---|---|
+| `SCL` | `PB8` | 通过约2.2～4.7kΩ上拉到3.3V |
+| `SDA` | `PB9` | 通过约2.2～4.7kΩ上拉到3.3V |
+| `VCC` | — | 按模块规格接3.3V；不得让MCU引脚承受5V |
+| `GND` | — | 与MCU共地 |
+
+软件使用I2C1、7位地址`0x3C`和Fast-mode目标速率400kHz。HAL发送时会把7位地址左移一位，文档和驱动接口始终使用`0x3C`，不能把`0x78`写入配置。当前`TIMINGR=0x30B2192A`基于120MHz I2C1内核时钟；首次上板应使用示波器确认SCL周期、高低电平时间和上升沿。
+
+MCU内部上拉阻值较大，只能改善复位或空闲状态，不能替代外部I²C上拉。如果模块已经自带上拉，应测量等效阻值，避免并联后阻值过小。
+
+### 2.6 PE10～PE14 / ICM42688 SPI4
+
+| ICM42688信号 | MCU引脚 | 方向/要求 |
+|---|---|---|
+| `INT1` | `PE10` | IMU→MCU，推挽、高电平、100µs数据就绪脉冲 |
+| `nCS` | `PE11` | MCU→IMU，低电平有效，上电和空闲保持高 |
+| `SCLK` | `PE12` | MCU→IMU，SPI Mode 0 |
+| `SDO/MISO` | `PE13` | IMU→MCU |
+| `SDI/MOSI` | `PE14` | MCU→IMU |
+| `VDD/VDDIO` | — | 按模块规格接3.3V并就近去耦 |
+| `GND` | — | 与MCU共地 |
+
+SPI4内核时钟为120MHz。初始化、软复位和`WHO_AM_I`阶段使用`/128`，约937.5kHz；身份和配置回读成功后切换为`/16`，约7.5MHz，低于ICM42688允许的24MHz SPI上限。驱动验证`WHO_AM_I=0x47`，配置加速度计±4g、陀螺仪±2000°/s和200Hz ODR。
+
+INT1使用EXTI15_10中断，优先级为6，只在线程标志中通知`ImuTask`。任务执行SPI读取、单位换算和姿态估算；中断中不执行浮点计算。若INT1暂时丢失，任务以10ms有限等待进行兜底读取；持续通信失败后自动重新初始化，并让里程计退化为纯编码器模式。
 
 ## 3. W25QXX 保留引脚
 
@@ -121,19 +157,17 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - `DMA1_Stream0/1` 服务 USART3，不对应额外 GPIO。
 - FreeRTOS、MPU 和 D-Cache 配置不占用外部 GPIO。
 
-## 5. 已声明但尚未绑定的外设
+## 5. 仍未绑定的外设
 
 | 外设 | 预计信号 | 当前引脚 | 当前代码状态 |
 |---|---|---|---|
-| ICM42688 | SPI `SCK/MISO/MOSI/CS`，可选 `DRDY` | 未分配 | `PeripheralsBsp_ImuBus()` 返回空指针；当前 SPI HAL 未启用 |
-| SSD1306 | I²C `SCL/SDA` | 未分配 | `PeripheralsBsp_DisplayBus()` 返回空指针；当前 I²C HAL 未启用 |
 | AT8236 | 左右通道输入、PWM/方向、使能、故障 | 未分配 | `PeripheralsBsp_MotorBackend()` 返回空指针 |
 | 左右编码器 | 左/右 A/B 相或计数接口 | 未分配 | `PeripheralsBsp_EncoderBackend()` 返回空指针 |
 | 8 路循迹 ADC | `S0～S7` | 未分配 | `CAR_HW_LINE_ADC_BOUND=0`，ADC HAL 未启用，运行时不启动 ADC DMA |
 | 喇叭 | GPIO/PWM | 未分配 | 后续扩展 |
 | UID 读卡器 | 取决于模块接口 | 未分配 | 后续扩展 |
 
-所以当前可以确认的业务 GPIO 只有 `PA1`、`PE3`、`PC5`、`PD8` 和 `PD9`；其他已列资源属于 SWD、时钟或 W25QXX 保留。
+当前已确认的业务GPIO还包括SSD1306的`PB8/PB9`和ICM42688的`PE10～PE14`；其他已列资源属于SWD、时钟或W25QXX保留。
 
 ## 6. 冲突检查结论
 
@@ -144,6 +178,9 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - PE3/PC5 未与 USART3 重叠；
 - PA13/PA14 仍保持 SWD；
 - 六个 W25QXX 引脚处于锁定状态，没有被其他外设复用。
+- PB8/PB9未使用被保留的PB6，I²C1与W25QXX无重叠；
+- PE10～PE14未占用K1所在PE3或W25QXX所在PE2；
+- SPI4、I²C1和USART3分别使用独立外设实例。
 
 必须在实物阶段继续确认：
 
@@ -160,5 +197,9 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - [ ] 确认 PB2、PB6、PD11、PD12、PD13、PE2 未被新功能占用。
 - [ ] 找到 W25QXX CS 并确认上电默认无效。
 - [ ] 确认 25 MHz HSE 晶振起振，测量或通过 `HSERDY` 确认就绪。
-- [ ] 补齐 IMU、OLED、电机、编码器和 ADC 引脚后，才打开对应 `CAR_HW_*_BOUND` 宏。
+- [ ] 确认PB8/PB9各有合适的3.3V外部上拉，并测量I²C波形。
+- [ ] 确认PE11上电为高，SPI4的SCK/MISO/MOSI方向与模块丝印一致。
+- [ ] 确认PE10能看到约200Hz的INT1上升沿脉冲。
+- [ ] IMU/OLED的`CAR_HW_*_BOUND`已启用；只在接线与本文一致时烧录运行。
+- [ ] 补齐电机、编码器和ADC引脚后，才打开对应`CAR_HW_*_BOUND`宏。
 - [ ] 电机首次测试必须架空车轮，并先验证急停和默认禁能状态。

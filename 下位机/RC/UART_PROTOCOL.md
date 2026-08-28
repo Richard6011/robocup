@@ -1,6 +1,6 @@
 # STM32H743 与 ROS 2 上位机 UART 协议
 
-本文档定义 RK3588/ROS 2 上位机与 STM32H743 下位机之间的当前 UART 协议。当前固件版本为 **v1.2.12**，协议标识为 **1**。固件版本号只用于构建和现场记录，不放入 `HELLO_INFO` Payload。
+本文档定义 RK3588/ROS 2 上位机与 STM32H743 下位机之间的当前 UART 协议。当前固件版本为 **v1.2.16**，协议标识为 **1**。固件版本号只用于构建和现场记录，不放入 `HELLO_INFO` Payload。
 
 各消息的业务解释、状态约束和上位机处理建议见 [UART_MESSAGES.md](UART_MESSAGES.md)。
 

@@ -11,5 +11,6 @@ void AppTasks_LineAdcHalfCompleteFromISR(void);
 void AppTasks_LineAdcCompleteFromISR(void);
 void AppTasks_RosUartRxEventFromISR(void);
 void AppTasks_RosUartTxCompleteFromISR(void);
+void AppTasks_ImuDataReadyFromISR(void);
 
 #endif

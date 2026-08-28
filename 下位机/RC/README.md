@@ -1,6 +1,6 @@
 # 侦查机器人下位机
 
-当前版本：`v1.2.15`
+当前版本：`v1.2.16`
 
 本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
@@ -19,8 +19,8 @@
 | 远程安全状态机 | 已实现 | K2物理使能、READY/ARMED状态和250ms命令超时停车 |
 | 双轮PID与AT8236抽象 | 已实现 | 具体PWM/方向引脚尚未绑定 |
 | 编码器与融合里程计 | 已实现 | 编码器引脚和机械参数尚未绑定 |
-| ICM42688及姿态估算 | 驱动和算法已实现 | SPI、CS和安装方向尚未绑定 |
-| SSD1306状态显示 | 驱动和任务已实现 | I2C引脚尚未绑定 |
+| ICM42688及姿态估算 | 已绑定 | SPI4：PE12/PE13/PE14，CS=PE11，INT1=PE10 |
+| SSD1306状态显示 | 已绑定 | I2C1：PB8/PB9，7位地址0x3C，目标400kHz |
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
 | 喇叭、UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
 
@@ -114,8 +114,17 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PA13/PA14 | SWD | 保留 |
 | PH0/PH1 | 25MHz HSE 外部晶振 | 外部高速时钟，参与 PLL，保留 |
 | PB6/PD12/PD13/PE2/PB2/PD11 | W25QXX | 保留且不复用 |
+| PB8 | I2C1_SCL | SSD1306时钟，外接上拉到3.3V |
+| PB9 | I2C1_SDA | SSD1306数据，外接上拉到3.3V |
+| PE10 | ICM42688_INT1 | 推挽、高电平脉冲，EXTI上升沿 |
+| PE11 | ICM42688_CS | 低电平有效，上电默认高 |
+| PE12 | SPI4_SCK | Mode 0时钟输出 |
+| PE13 | SPI4_MISO | 连接ICM42688 SDO |
+| PE14 | SPI4_MOSI | 连接ICM42688 SDI |
 
 PD8/PD9是3.3V TTL电平，不得直接连接RS-232，也不得接入5V TX。通过USB转串口连接PC时应使用3.3V适配器并共地。
+
+SSD1306 的 SCL/SDA 必须各自通过约 2.2～4.7kΩ 电阻上拉到 3.3V；MCU 内部上拉只用于改善空闲状态，不能替代外部上拉。ICM42688 使用 3.3V 逻辑，SPI4 在初始化阶段约 937.5kHz，通过 WHO_AM_I 和配置回读后切换到约 7.5MHz。
 
 ## 安全状态机
 
@@ -174,6 +183,17 @@ gcc -std=c11 -Wall -Wextra -Werror `
 ./Tests/test_algorithms_ros.exe
 ```
 
+验证 ICM42688/SSD1306 的初始化、寄存器转换、错误统计和刷新恢复：
+
+```powershell
+gcc -std=c11 -Wall -Wextra -Werror `
+  -IDrivers/Inc `
+  Tests/test_peripheral_drivers.c `
+  Drivers/Src/icm42688.c Drivers/Src/ssd1306.c `
+  -lm -o Tests/test_peripheral_drivers.exe
+./Tests/test_peripheral_drivers.exe
+```
+
 生成并核对协议黄金帧：
 
 ```powershell
@@ -187,7 +207,7 @@ gcc -std=c11 -Wall -Wextra -Werror `
 ## 首次上电与调试
 
 - 烧录前确认电机使能默认为安全状态，并先架空车轮。
-- 补齐AT8236、编码器、IMU和OLED引脚后再把对应`CAR_HW_*_BOUND`设为1。
+- ICM42688和SSD1306后端已经启用；上电前必须按引脚表检查3.3V供电、共地、I2C上拉和SPI方向。
 - 补齐编码器PPR、减速比、轮径、轮距及方向，之后才能通过ARM配置检查。
 - 先验证左右电机和编码器符号，再测试正`linear.x`前进及正`angular.z`左转。
 - ICM42688上电后必须静止至少2秒；六轴IMU没有绝对航向，yaw会漂移。
@@ -196,7 +216,7 @@ gcc -std=c11 -Wall -Wextra -Werror `
 ## 已知限制
 
 - RK3588侧ROS 2串口桥接节点不在本仓库中，需要按照`UART_PROTOCOL.md`实现。
-- 电机、编码器、IMU、OLED的最终引脚仍待原理图确认。
+- 电机和编码器的最终引脚仍待原理图确认；IMU/OLED现已按本文档分配，若PCB网络不同必须同步修改`.ioc`、HAL MSP和BSP绑定。
 - 机械参数为零时不会验收距离、速度和转角精度。
 - 第一版不使用IWDG。
 - 8路循迹、喇叭和UID读卡器当前不参与运行。

@@ -4,36 +4,77 @@
 
 static const Ssd1306Bus *s_bus;
 static uint8_t s_framebuffer[SSD1306_WIDTH * SSD1306_HEIGHT / 8U];
+static uint8_t s_page_packet[1U + SSD1306_WIDTH];
 static bool s_ready;
+static uint32_t s_communication_errors;
+
+static bool bus_write(const uint8_t *data, size_t length, uint32_t timeout_ms) {
+  if ((s_bus == 0) || (s_bus->write == 0) ||
+      !s_bus->write(s_bus->address, data, length, timeout_ms)) {
+    ++s_communication_errors;
+    return false;
+  }
+  return true;
+}
+
+static bool write_commands(const uint8_t *commands, size_t count) {
+  uint8_t packet[33];
+  if ((commands == 0) || (count == 0U) || (count > (sizeof(packet) - 1U))) {
+    return false;
+  }
+  /* 0x00 后的全部字节均作为命令，一次事务可发送完整初始化序列。 */
+  packet[0] = 0x00U;
+  memcpy(&packet[1], commands, count);
+  return bus_write(packet, count + 1U, 20U);
+}
 
 static bool command(uint8_t value) {
-  /* 控制命令包以 0x00 为控制字节，数据包则使用 0x40。 */
-  uint8_t packet[2] = {0x00U, value};
-  return (s_bus != 0) && (s_bus->write != 0) &&
-         s_bus->write(s_bus->address, packet, sizeof(packet), 10U);
+  return write_commands(&value, 1U);
+}
+
+static bool update_framebuffer(void) {
+  uint8_t page;
+  s_page_packet[0] = 0x40U;
+  for (page = 0U; page < (SSD1306_HEIGHT / 8U); ++page) {
+    uint8_t page_commands[3] = {(uint8_t)(0xB0U + page), 0x00U, 0x10U};
+    if (!write_commands(page_commands, sizeof(page_commands))) {
+      return false;
+    }
+    memcpy(&s_page_packet[1],
+           &s_framebuffer[(uint16_t)page * SSD1306_WIDTH], SSD1306_WIDTH);
+    if (!bus_write(s_page_packet, sizeof(s_page_packet), 20U)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool SSD1306_Init(const Ssd1306Bus *bus) {
   static const uint8_t init_commands[] = {
-      0xAEU, 0x20U, 0x00U, 0xB0U, 0xC8U, 0x00U, 0x10U, 0x40U,
+      0xAEU, 0x20U, 0x02U, 0xB0U, 0xC8U, 0x00U, 0x10U, 0x40U,
       0x81U, 0x7FU, 0xA1U, 0xA6U, 0xA8U, 0x3FU, 0xA4U, 0xD3U,
       0x00U, 0xD5U, 0x80U, 0xD9U, 0xF1U, 0xDAU, 0x12U, 0xDBU,
       0x40U, 0x8DU, 0x14U, 0xAFU};
-  size_t i;
 
   s_bus = bus;
   s_ready = false;
+  s_communication_errors = 0U;
   if ((s_bus == 0) || (s_bus->write == 0)) {
     return false;
   }
-  /* 初始化命令按控制器 page addressing 模式配置 128x64 显示。 */
-  for (i = 0U; i < sizeof(init_commands); ++i) {
-    if (!command(init_commands[i])) {
-      return false;
-    }
+  /* OLED 模块的内部升压和复位电路需要在上电后留出稳定时间。 */
+  if (s_bus->delay_ms != 0) {
+    s_bus->delay_ms(100U);
   }
+  if ((s_bus->is_ready != 0) &&
+      !s_bus->is_ready(s_bus->address, 3U, 20U)) {
+    ++s_communication_errors;
+    return false;
+  }
+  /* 使用 page addressing；每页通过一条命令事务和一条数据事务刷新。 */
+  if (!write_commands(init_commands, sizeof(init_commands))) return false;
   SSD1306_Clear();
-  s_ready = SSD1306_Update();
+  s_ready = update_framebuffer();
   return s_ready;
 }
 
@@ -79,26 +120,37 @@ void SSD1306_DrawBar(uint8_t x, uint8_t y, uint8_t width, uint8_t height,
 }
 
 bool SSD1306_Update(void) {
-  uint8_t packet[1U + SSD1306_WIDTH];
-  uint8_t page;
-
-  if (!s_ready && ((s_bus == 0) || (s_bus->write == 0))) {
+  if (!s_ready) {
     return false;
   }
-  packet[0] = 0x40U;
-  /* 每个 page 先设置页号和列地址，再发送 128 字节显存数据。 */
-  for (page = 0U; page < (SSD1306_HEIGHT / 8U); ++page) {
-    if (!command((uint8_t)(0xB0U + page)) || !command(0x00U) || !command(0x10U)) {
-      return false;
-    }
-    memcpy(&packet[1], &s_framebuffer[(uint16_t)page * SSD1306_WIDTH], SSD1306_WIDTH);
-    if (!s_bus->write(s_bus->address, packet, sizeof(packet), 20U)) {
-      return false;
-    }
+  if (!update_framebuffer()) {
+    s_ready = false;
+    return false;
+  }
+  return true;
+}
+
+bool SSD1306_SetContrast(uint8_t contrast) {
+  const uint8_t commands[2] = {0x81U, contrast};
+  if (!s_ready || !write_commands(commands, sizeof(commands))) {
+    s_ready = false;
+    return false;
+  }
+  return true;
+}
+
+bool SSD1306_SetDisplayOn(bool on) {
+  if (!s_ready || !command(on ? 0xAFU : 0xAEU)) {
+    s_ready = false;
+    return false;
   }
   return true;
 }
 
 bool SSD1306_IsReady(void) {
   return s_ready;
+}
+
+uint32_t SSD1306_GetCommunicationErrorCount(void) {
+  return s_communication_errors;
 }

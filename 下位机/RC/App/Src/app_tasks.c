@@ -32,6 +32,7 @@
 
 #define ROS_RX_FLAG (1UL << 0)
 #define ROS_TX_FLAG (1UL << 1)
+#define IMU_DATA_READY_FLAG (1UL << 0)
 
 typedef struct {
   FaultCode code;
@@ -44,6 +45,7 @@ static osMessageQueueId_t s_fault_queue;
 static osMutexId_t s_app_mutex;
 static osThreadId_t s_comm_rx_task;
 static osThreadId_t s_comm_tx_task;
+static osThreadId_t s_imu_task;
 static volatile bool s_fault_queue_overflow;
 static volatile bool s_emergency_stop;
 
@@ -215,17 +217,30 @@ static void CommRxTask(void *argument) {
 }
 
 static void ImuTask(void *argument) {
-  /* 按固定周期读取 IMU；连续失败只标记降级，不在本任务直接关闭电机。 */
+  /* INT1 唤醒后读取 IMU；中断缺失时仍以有限超时轮询，避免永久阻塞。 */
   ImuSample sample;
   uint32_t failure_count = 0U;
-  uint32_t next = now_ms();
+  bool initialized = false;
   (void)argument;
 #if CAR_HW_IMU_BOUND
-  if (!ICM42688_Init(PeripheralsBsp_ImuBus())) ImuEstimator_SetAvailable(false);
+  initialized = ICM42688_Init(PeripheralsBsp_ImuBus());
+  if (!initialized) ImuEstimator_SetAvailable(false);
 #endif
   for (;;) {
-    next += CAR_IMU_PERIOD_MS;
 #if CAR_HW_IMU_BOUND
+    if (!initialized) {
+      /* 外设稍后上电或接触恢复时允许自动重新建链。 */
+      (void)osDelay(1000U);
+      initialized = ICM42688_Init(PeripheralsBsp_ImuBus());
+      if (!initialized) {
+        ImuEstimator_SetAvailable(false);
+        continue;
+      }
+      failure_count = 0U;
+    }
+    /* 200 Hz INT1 正常时约每 5 ms 唤醒；10 ms 超时后执行一次兜底读取。 */
+    (void)osThreadFlagsWait(IMU_DATA_READY_FLAG, osFlagsWaitAny,
+                            CAR_IMU_PERIOD_MS * 2U);
     if (!ICM42688_Read(&sample, now_ms())) {
       /* 连续读取失败只降低 IMU 状态，编码器里程计仍可继续运行。 */
       ++failure_count;
@@ -233,6 +248,8 @@ static void ImuTask(void *argument) {
         ImuEstimator_SetAvailable(false);
         unlock_app();
       }
+      /* 持续失败约 100 ms 后重新执行软复位、WHO_AM_I 和寄存器配置。 */
+      if (failure_count >= 20U) initialized = false;
     } else {
       failure_count = 0U;
       if (lock_app()) {
@@ -242,9 +259,9 @@ static void ImuTask(void *argument) {
       }
     }
 #else
-    (void)sample; (void)failure_count;
+    (void)sample; (void)failure_count; (void)initialized;
+    (void)osDelay(CAR_IMU_PERIOD_MS);
 #endif
-    (void)osDelayUntil(next);
   }
 }
 
@@ -284,24 +301,35 @@ static void KeyTask(void *argument) {
 
 static void DisplayTask(void *argument) {
   /* OLED 刷新只能在本任务执行，避免 I2C 阻塞控制任务。 */
-  CarAppSnapshot snapshot;
+  CarAppSnapshot snapshot = {0};
   uint32_t next = now_ms();
+  uint32_t next_retry_ms = 0U;
+  bool display_ready = false;
   (void)argument;
 #if CAR_HW_OLED_BOUND
-  (void)SSD1306_Init(PeripheralsBsp_DisplayBus());
+  display_ready = SSD1306_Init(PeripheralsBsp_DisplayBus());
 #endif
   for (;;) {
     next += CAR_DISPLAY_PERIOD_MS;
 #if CAR_HW_OLED_BOUND
+    if (!display_ready) {
+      /* OLED 不参与运动安全控制；断线后每秒尝试恢复，不阻塞其他任务。 */
+      if ((int32_t)(now_ms() - next_retry_ms) >= 0) {
+        display_ready = SSD1306_Init(PeripheralsBsp_DisplayBus());
+        next_retry_ms = now_ms() + 1000U;
+      }
+      (void)osDelayUntil(next);
+      continue;
+    }
     if (lock_app()) { CarApp_GetSnapshot(&snapshot, now_us()); unlock_app(); }
     SSD1306_Clear();
     SSD1306_DrawBar(0U, 0U, 128U, 8U, (uint16_t)snapshot.remote.state,
                     (uint16_t)REMOTE_FAULT);
     SSD1306_DrawBar(0U, 16U, 128U, 8U,
                     (uint16_t)(fabsf(snapshot.odometry.linear_mps) * 1000.0F), 1000U);
-    (void)SSD1306_Update();
+    display_ready = SSD1306_Update();
 #else
-    (void)snapshot;
+    (void)snapshot; (void)next_retry_ms; (void)display_ready;
 #endif
     (void)osDelayUntil(next);
   }
@@ -359,6 +387,14 @@ void AppTasks_RosUartTxCompleteFromISR(void) {
   if (s_comm_tx_task != 0) (void)osThreadFlagsSet(s_comm_tx_task, ROS_TX_FLAG);
 }
 
+void AppTasks_ImuDataReadyFromISR(void) {
+  if (s_imu_task != 0) (void)osThreadFlagsSet(s_imu_task, IMU_DATA_READY_FLAG);
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t gpio_pin) {
+  if (gpio_pin == IMU_INT1_Pin) AppTasks_ImuDataReadyFromISR();
+}
+
 void AppTasks_LineAdcHalfCompleteFromISR(void) {}
 void AppTasks_LineAdcCompleteFromISR(void) {}
 
@@ -398,7 +434,7 @@ void AppTasks_Init(void) {
   (void)osThreadNew(ControlTask, 0, &control_attr);
   s_comm_rx_task = osThreadNew(CommRxTask, 0, &rx_attr);
   (void)osThreadNew(SupervisorTask, 0, &supervisor_attr);
-  (void)osThreadNew(ImuTask, 0, &imu_attr);
+  s_imu_task = osThreadNew(ImuTask, 0, &imu_attr);
   (void)osThreadNew(KeyTask, 0, &key_attr);
   (void)osThreadNew(DisplayTask, 0, &display_attr);
   s_comm_tx_task = osThreadNew(CommTxTask, 0, &tx_attr);

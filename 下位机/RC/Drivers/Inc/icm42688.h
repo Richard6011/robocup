@@ -10,6 +10,8 @@ typedef struct {
   bool (*select)(bool active);  /* CS：active=true 拉低片选。 */
   bool (*transfer)(const uint8_t *tx, uint8_t *rx, size_t length,
                    uint32_t timeout_ms); /* 全双工 SPI 传输。 */
+  /* false 使用约 1 MHz 初始化速度，true 切换到约 8 MHz 运行速度。 */
+  bool (*set_high_speed)(bool high_speed);
   void (*delay_ms)(uint32_t delay_ms);    /* 复位/上电等待。 */
 } Icm42688Bus;
 
@@ -37,5 +39,9 @@ bool ICM42688_Calibrate(const ImuSample *samples, size_t count,
 void ICM42688_SetCalibration(const ImuCalibration *calibration);
 /* 查询 WHO_AM_I 和初始化流程是否成功。 */
 bool ICM42688_IsReady(void);
+/* 返回最近一次成功读取的 WHO_AM_I；正常应为 0x47。 */
+uint8_t ICM42688_GetWhoAmI(void);
+/* 返回自本次初始化以来的 SPI/片选失败次数。 */
+uint32_t ICM42688_GetCommunicationErrorCount(void);
 
 #endif

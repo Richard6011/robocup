@@ -53,6 +53,9 @@ void MX_GPIO_Init(void)
   /* LED0 is active low. Keep it off before changing the pin mode. */
   HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_SET);
 
+  /* ICM42688 的 CS 低电平有效，必须在 SPI 引脚初始化前保持为高。 */
+  HAL_GPIO_WritePin(IMU_CS_GPIO_Port, IMU_CS_Pin, GPIO_PIN_SET);
+
   GPIO_InitStruct.Pin = LED0_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -67,6 +70,19 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pin = K2_Pin;
   HAL_GPIO_Init(K2_GPIO_Port, &GPIO_InitStruct);
 
+  /* IMU CS 使用软件片选，任何复位、故障和空闲阶段均保持高电平。 */
+  GPIO_InitStruct.Pin = IMU_CS_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(IMU_CS_GPIO_Port, &GPIO_InitStruct);
+
+  /* ICM42688 INT1 配置为推挽、脉冲、上升沿有效的数据就绪信号。 */
+  GPIO_InitStruct.Pin = IMU_INT1_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(IMU_INT1_GPIO_Port, &GPIO_InitStruct);
+
   /* W25QXX wiring is reserved but unused: leave all six nets high impedance. */
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -76,6 +92,10 @@ void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
   GPIO_InitStruct.Pin = GPIO_PIN_2;
   HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
+
+  /* 优先级 6 允许中断回调通过 CMSIS-RTOS2 设置线程标志。 */
+  HAL_NVIC_SetPriority(IMU_INT1_EXTI_IRQn, 6, 0);
+  HAL_NVIC_EnableIRQ(IMU_INT1_EXTI_IRQn);
 
 }
 

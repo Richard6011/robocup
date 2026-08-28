@@ -39,10 +39,10 @@
 #define CAR_HW_LINE_ADC_BOUND 0
 #endif
 #ifndef CAR_HW_IMU_BOUND
-#define CAR_HW_IMU_BOUND 0
+#define CAR_HW_IMU_BOUND 1
 #endif
 #ifndef CAR_HW_OLED_BOUND
-#define CAR_HW_OLED_BOUND 0
+#define CAR_HW_OLED_BOUND 1
 #endif
 #ifndef CAR_HW_MOTOR_BOUND
 #define CAR_HW_MOTOR_BOUND 0
