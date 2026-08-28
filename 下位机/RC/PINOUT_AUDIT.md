@@ -1,6 +1,6 @@
 # STM32H743VIT6 当前引脚与连接审计
 
-本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.14**。
+本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.15**。
 
 审计依据：`h743_car.ioc`、`Core/Inc/main.h`、`Core/Src/gpio.c`、`Core/Src/stm32h7xx_hal_msp.c`、`Core/Src/main.c`、`BSP/Src/peripherals_bsp.c` 和 `Config/car_config.h`。
 
@@ -17,8 +17,8 @@
 | `PD9` | `USART3_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | 连接上位机或 USB-TTL 的 TX | 已实现 |
 | `PA13` | `SWDIO` | SWD 专用复用 | 由调试器管理 | 双向调试数据 | 连接 ST-LINK/J-LINK SWDIO | 保留 |
 | `PA14` | `SWCLK` | SWD 专用复用 | 由调试器管理 | 调试时钟输入 | 连接 ST-LINK/J-LINK SWCLK | 保留 |
-| `PH0` | `RCC_OSC_IN` | HSE 外部晶振输入（`.ioc`） | 由 RCC 管理 | 晶振输入 | 外部晶振 OSC_IN 端 | 配置与运行代码不一致 |
-| `PH1` | `RCC_OSC_OUT` | HSE 外部晶振输出（`.ioc`） | 由 RCC 管理 | 晶振输出 | 外部晶振 OSC_OUT 端 | 配置与运行代码不一致 |
+| `PH0` | `RCC_OSC_IN` | HSE 外部晶振输入 | 由 RCC 管理 | 晶振输入 | 25 MHz 外部晶振 OSC_IN 端 | 已统一为 HSE |
+| `PH1` | `RCC_OSC_OUT` | HSE 外部晶振输出 | 由 RCC 管理 | 晶振输出 | 25 MHz 外部晶振 OSC_OUT 端 | 已统一为 HSE |
 | `PB2` | `RESERVED_W25QXX` | GPIO 输入 | 无上下拉 | 高阻输入 | W25QXX 六根保留信号之一，具体信号待原理图确认 | 保留，不使用 |
 | `PB6` | `RESERVED_W25QXX` | GPIO 输入 | 无上下拉 | 高阻输入 | W25QXX 六根保留信号之一，具体信号待原理图确认 | 保留，不使用 |
 | `PD11` | `RESERVED_W25QXX` | GPIO 输入 | 无上下拉 | 高阻输入 | W25QXX 六根保留信号之一，具体信号待原理图确认 | 保留，不使用 |
@@ -87,23 +87,29 @@ PB2、PB6、PD11、PD12、PD13、PE2
 
 ## 4. 时钟、调试和 DMA 资源
 
-### 4.1 PH0/PH1 配置不一致
+### 4.1 PH0/PH1 与 25 MHz HSE
 
-`.ioc` 将 PH0/PH1 配置为 HSE：
+原理图确认 PH0/PH1 外接 25 MHz 晶振，当前 `.ioc` 和 `Core/Src/main.c` 已统一使用 HSE：
 
 ```text
 PH0 -> RCC_OSC_IN
 PH1 -> RCC_OSC_OUT
 ```
 
-但当前 `Core/Src/main.c` 的 `SystemClock_Config()` 使用：
+当前 `SystemClock_Config()` 的关键配置为：
 
 ```text
-RCC_OSCILLATORTYPE_HSI
-RCC_PLLSOURCE_HSI
+RCC_OSCILLATORTYPE_HSE
+RCC_HSE_ON
+RCC_PLLSOURCE_HSE
+PLLM = 5
+PLLN = 192
+PLLP = 2
 ```
 
-因此当前实际固件使用 HSI 作为 PLL 输入，并未启用 HSE。硬件联调前必须二选一并保持一致：有外部晶振则让 RCC 使用 HSE；无外部晶振则在 `.ioc` 中明确使用 HSI。
+PLL 输入范围设置为 `RCC_PLL1VCIRANGE_2`（4～8 MHz），因为分频后的 PLL 输入为 `25 MHz / 5 = 5 MHz`。计算关系为 `25 MHz / 5 × 192 / 2 = 480 MHz`。因此系统时钟由 25 MHz 外部晶振经 PLL 产生 480 MHz，`HSE_VALUE` 也已在 HAL 和 CMSIS 系统文件中定义为 25 MHz。
+
+该配置适用于两引脚无源晶体接法（HSE crystal）。如果实际器件是带时钟输出的有源振荡器模块，应改用 `RCC_HSE_BYPASS`，并重新核对 PH1 的连接方式；目前按原理图中的外部晶振处理。
 
 ### 4.2 PA13/PA14
 
@@ -141,7 +147,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 
 必须在实物阶段继续确认：
 
-1. PH0/PH1 的 HSE 声明与实际 HSI 时钟配置；
+1. 25 MHz 晶振的负载电容、走线和起振情况；
 2. W25QXX CS 的确切引脚和硬件无效电平；
 3. 所有尚未绑定外设的实际网络名、电平和外部上下拉。
 
@@ -153,7 +159,6 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - [ ] 确认 USB-UART 为 3.3 V TTL、TX/RX 交叉、GND 共地。
 - [ ] 确认 PB2、PB6、PD11、PD12、PD13、PE2 未被新功能占用。
 - [ ] 找到 W25QXX CS 并确认上电默认无效。
-- [ ] 确认板上是否安装外部 HSE 晶振，并让 `.ioc` 与 `main.c` 采用同一时钟方案。
+- [ ] 确认 25 MHz HSE 晶振起振，测量或通过 `HSERDY` 确认就绪。
 - [ ] 补齐 IMU、OLED、电机、编码器和 ADC 引脚后，才打开对应 `CAR_HW_*_BOUND` 宏。
 - [ ] 电机首次测试必须架空车轮，并先验证急停和默认禁能状态。
-
