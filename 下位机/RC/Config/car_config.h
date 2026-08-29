@@ -45,10 +45,10 @@
 #define CAR_HW_OLED_BOUND 1
 #endif
 #ifndef CAR_HW_MOTOR_BOUND
-#define CAR_HW_MOTOR_BOUND 0
+#define CAR_HW_MOTOR_BOUND 1
 #endif
 #ifndef CAR_HW_ENCODER_BOUND
-#define CAR_HW_ENCODER_BOUND 0
+#define CAR_HW_ENCODER_BOUND 1
 #endif
 
 extern const ChassisConfig g_chassis_config;

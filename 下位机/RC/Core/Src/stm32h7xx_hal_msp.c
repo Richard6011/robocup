@@ -21,6 +21,7 @@
 #include "main.h"
 #include "i2c.h"
 #include "spi.h"
+#include "tim.h"
 #include "usart.h"
 /* USER CODE BEGIN Includes */
 
@@ -126,6 +127,84 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef *hspi)
   if (hspi->Instance != SPI4) return;
   __HAL_RCC_SPI4_CLK_DISABLE();
   HAL_GPIO_DeInit(GPIOE, GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14);
+}
+
+void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef *htim_pwm)
+{
+  if (htim_pwm->Instance == TIM1) {
+    __HAL_RCC_TIM1_CLK_ENABLE();
+  }
+}
+
+void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef *htim_encoder)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+  if (htim_encoder->Instance == TIM2) {
+    __HAL_RCC_TIM2_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    /* 左编码器：PA15=A/TIM2_CH1，PB3=B/TIM2_CH2。 */
+    GPIO_InitStruct.Pin = GPIO_PIN_15;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    GPIO_InitStruct.Alternate = GPIO_AF1_TIM2;
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+    GPIO_InitStruct.Pin = GPIO_PIN_3;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+  } else if (htim_encoder->Instance == TIM3) {
+    __HAL_RCC_TIM3_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+
+    /* 右编码器：PC6=A/TIM3_CH1，PC7=B/TIM3_CH2。 */
+    GPIO_InitStruct.Pin = GPIO_PIN_6 | GPIO_PIN_7;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    GPIO_InitStruct.Alternate = GPIO_AF2_TIM3;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+  }
+}
+
+void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  if (htim->Instance != TIM1) return;
+
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  /*
+   * 四个PWM输出均带下拉：PA8/PA9为左桥IN1/IN2，PA10/PA11为右桥。
+   * 定时器停止或复用切换期间，下拉可帮助AT8236保持滑行/休眠状态。
+   */
+  GPIO_InitStruct.Pin = GPIO_PIN_8 | GPIO_PIN_9 |
+                        GPIO_PIN_10 | GPIO_PIN_11;
+  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  GPIO_InitStruct.Alternate = GPIO_AF1_TIM1;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+}
+
+void HAL_TIM_PWM_MspDeInit(TIM_HandleTypeDef *htim_pwm)
+{
+  if (htim_pwm->Instance != TIM1) return;
+  __HAL_RCC_TIM1_CLK_DISABLE();
+  HAL_GPIO_DeInit(GPIOA, GPIO_PIN_8 | GPIO_PIN_9 |
+                         GPIO_PIN_10 | GPIO_PIN_11);
+}
+
+void HAL_TIM_Encoder_MspDeInit(TIM_HandleTypeDef *htim_encoder)
+{
+  if (htim_encoder->Instance == TIM2) {
+    __HAL_RCC_TIM2_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_15);
+    HAL_GPIO_DeInit(GPIOB, GPIO_PIN_3);
+  } else if (htim_encoder->Instance == TIM3) {
+    __HAL_RCC_TIM3_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_6 | GPIO_PIN_7);
+  }
 }
 
 void HAL_UART_MspInit(UART_HandleTypeDef *huart) {

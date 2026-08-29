@@ -14,6 +14,30 @@ static int64_t s_right_counts;
 static WheelSpeed s_speed;
 static bool s_has_previous;
 
+void EncoderCounter16_Reset(EncoderCounter16 *counter) {
+  if (counter == 0) return;
+  counter->previous = 0U;
+  counter->extended = 0;
+  counter->initialized = false;
+}
+
+int32_t EncoderCounter16_Update(EncoderCounter16 *counter, uint16_t current) {
+  int16_t delta;
+  if (counter == 0) return 0;
+  if (!counter->initialized) {
+    counter->previous = current;
+    counter->initialized = true;
+    return counter->extended;
+  }
+  /* 16位模减法同时覆盖65535→0正向回绕和0→65535反向回绕。 */
+  delta = (int16_t)(uint16_t)(current - counter->previous);
+  counter->previous = current;
+  /* 先转无符号执行模加法，避免有符号32位累计溢出的未定义行为。 */
+  counter->extended = (int32_t)((uint32_t)counter->extended +
+                                (uint32_t)(int32_t)delta);
+  return counter->extended;
+}
+
 void Encoder_Init(const EncoderBackend *backend, const ChassisConfig *config) {
   s_backend = backend;
   s_config = config;

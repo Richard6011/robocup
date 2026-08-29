@@ -19,6 +19,7 @@ typedef struct { int16_t left; int16_t right; } WheelPwm;
 typedef struct {
   float wheel_diameter_m;
   float wheel_base_m;
+  /* TIM编码器模式使用x4计数；这里填写电机轴每圈的有效x4计数。 */
   uint32_t encoder_ppr;
   float gear_ratio;
   int8_t left_direction;

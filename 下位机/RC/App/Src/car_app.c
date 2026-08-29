@@ -6,6 +6,7 @@
 #include "car_config.h"
 #include "encoder.h"
 #include "imu_estimator.h"
+#include "motor.h"
 #include "motor_control.h"
 #include "odometry_estimator.h"
 
@@ -19,10 +20,15 @@ static CarAppContext s_app;
 static bool chassis_config_valid(void) {
   /* 参数未补齐时仍允许通信和显示，但禁止 ARM。 */
   return (CAR_HW_MOTOR_BOUND != 0) && (CAR_HW_ENCODER_BOUND != 0) &&
+         Motor_IsBound() && Encoder_IsBound() &&
          (g_chassis_config.encoder_ppr > 0U) &&
          (g_chassis_config.gear_ratio > 0.0F) &&
          (g_chassis_config.wheel_diameter_m > 0.0F) &&
-         (g_chassis_config.wheel_base_m > 0.0F);
+         (g_chassis_config.wheel_base_m > 0.0F) &&
+         ((g_chassis_config.left_direction == 1) ||
+          (g_chassis_config.left_direction == -1)) &&
+         ((g_chassis_config.right_direction == 1) ||
+          (g_chassis_config.right_direction == -1));
 }
 
 static void stop_and_report(FaultCode code, uint32_t detail) {

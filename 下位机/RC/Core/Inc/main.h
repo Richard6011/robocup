@@ -68,6 +68,22 @@ void Error_Handler(void);
 #define IMU_INT1_EXTI_IRQn EXTI15_10_IRQn
 #define IMU_CS_Pin GPIO_PIN_11
 #define IMU_CS_GPIO_Port GPIOE
+#define MOTOR_LEFT_IN1_Pin GPIO_PIN_8
+#define MOTOR_LEFT_IN1_GPIO_Port GPIOA
+#define MOTOR_LEFT_IN2_Pin GPIO_PIN_9
+#define MOTOR_LEFT_IN2_GPIO_Port GPIOA
+#define MOTOR_RIGHT_IN1_Pin GPIO_PIN_10
+#define MOTOR_RIGHT_IN1_GPIO_Port GPIOA
+#define MOTOR_RIGHT_IN2_Pin GPIO_PIN_11
+#define MOTOR_RIGHT_IN2_GPIO_Port GPIOA
+#define ENC_LEFT_A_Pin GPIO_PIN_15
+#define ENC_LEFT_A_GPIO_Port GPIOA
+#define ENC_LEFT_B_Pin GPIO_PIN_3
+#define ENC_LEFT_B_GPIO_Port GPIOB
+#define ENC_RIGHT_A_Pin GPIO_PIN_6
+#define ENC_RIGHT_A_GPIO_Port GPIOC
+#define ENC_RIGHT_B_Pin GPIO_PIN_7
+#define ENC_RIGHT_B_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

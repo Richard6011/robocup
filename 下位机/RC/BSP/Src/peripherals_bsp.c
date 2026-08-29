@@ -2,20 +2,130 @@
 
 #include <limits.h>
 
+#include "FreeRTOS.h"
+#include "at8236.h"
 #include "i2c.h"
 #include "main.h"
 #include "spi.h"
+#include "task.h"
+#include "tim.h"
 
 /*
  * 所有 HAL 句柄和 GPIO 极性都集中在本文件。上层驱动只看到抽象总线，
  * 后续更换 SPI/I2C 实例时不需要修改 ICM42688 或 SSD1306 驱动。
  */
+static uint32_t pwm_compare_from_permille(uint16_t permille) {
+  uint32_t period = __HAL_TIM_GET_AUTORELOAD(&htim1) + 1UL;
+  if (permille > 1000U) permille = 1000U;
+  /* CCR=ARR+1表示整个PWM周期保持高电平，精确覆盖1000‰端点。 */
+  return (period * (uint32_t)permille) / 1000UL;
+}
+
+static bool motor_set_inputs(At8236Channel channel, uint16_t in1_permille,
+                             uint16_t in2_permille) {
+  uint32_t in1 = pwm_compare_from_permille(in1_permille);
+  uint32_t in2 = pwm_compare_from_permille(in2_permille);
+  if (channel == AT8236_CHANNEL_LEFT) {
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, in1);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, in2);
+  } else if (channel == AT8236_CHANNEL_RIGHT) {
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, in1);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, in2);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+static bool s_motor_update_locked;
+
+static void motor_begin_update(void) {
+  /*
+   * AppTasks_Init在调度器启动前绑定后端；该阶段不能调用FreeRTOS临界区
+   * API。运行期才屏蔽任务切换，以保证四个CCR作为一个控制快照更新。
+   */
+  s_motor_update_locked = (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING);
+  if (s_motor_update_locked) taskENTER_CRITICAL();
+}
+
+static void motor_end_update(void) {
+  if (s_motor_update_locked) taskEXIT_CRITICAL();
+  s_motor_update_locked = false;
+}
+
 const MotorBackend *PeripheralsBsp_MotorBackend(void) {
-  return 0;
+  static const At8236Io io = {
+      .set_inputs = motor_set_inputs,
+      .set_enabled = 0, /* AT8236没有独立EN；IN1/IN2全低即安全关闭。 */
+      .begin_update = motor_begin_update,
+      .end_update = motor_end_update,
+  };
+  static bool attempted;
+  static bool ready;
+
+  if (!attempted) {
+    attempted = true;
+    /* 在打开TIM1主输出前显式把四个比较值清零。 */
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0U);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0U);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, 0U);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, 0U);
+    ready = (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) == HAL_OK) &&
+            (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2) == HAL_OK) &&
+            (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3) == HAL_OK) &&
+            (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4) == HAL_OK) &&
+            AT8236_Init(&io, AT8236_STOP_COAST);
+    if (!ready) {
+      __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0U);
+      __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0U);
+      __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, 0U);
+      __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, 0U);
+      (void)HAL_TIM_PWM_Stop(&htim1, TIM_CHANNEL_1);
+      (void)HAL_TIM_PWM_Stop(&htim1, TIM_CHANNEL_2);
+      (void)HAL_TIM_PWM_Stop(&htim1, TIM_CHANNEL_3);
+      (void)HAL_TIM_PWM_Stop(&htim1, TIM_CHANNEL_4);
+    }
+  }
+  return ready ? AT8236_GetMotorBackend() : 0;
+}
+
+static bool s_encoder_started;
+static EncoderCounter16 s_right_counter;
+
+static bool encoder_read_counts(int32_t *left, int32_t *right) {
+  uint16_t current_right;
+  if (!s_encoder_started || (left == 0) || (right == 0)) return false;
+
+  /* TIM2是32位计数器，可直接按有符号模数提供给通用编码器层。 */
+  *left = (int32_t)__HAL_TIM_GET_COUNTER(&htim2);
+
+  /*
+   * TIM3只有16位。每10ms读取一次，并用16位模减法取得增量后累加到
+   * 32位软件计数器；前提是单周期绝对增量小于32768个x4计数。
+   */
+  current_right = (uint16_t)__HAL_TIM_GET_COUNTER(&htim3);
+  *right = EncoderCounter16_Update(&s_right_counter, current_right);
+  return true;
 }
 
 const EncoderBackend *PeripheralsBsp_EncoderBackend(void) {
-  return 0;
+  static const EncoderBackend backend = {.read_counts = encoder_read_counts};
+  static bool attempted;
+
+  if (!attempted) {
+    attempted = true;
+    __HAL_TIM_SET_COUNTER(&htim2, 0U);
+    __HAL_TIM_SET_COUNTER(&htim3, 0U);
+    EncoderCounter16_Reset(&s_right_counter);
+    s_encoder_started =
+        (HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL) == HAL_OK) &&
+        (HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL) == HAL_OK);
+    if (!s_encoder_started) {
+      (void)HAL_TIM_Encoder_Stop(&htim2, TIM_CHANNEL_ALL);
+      (void)HAL_TIM_Encoder_Stop(&htim3, TIM_CHANNEL_ALL);
+    }
+  }
+  return s_encoder_started ? &backend : 0;
 }
 
 static bool imu_select(bool active) {

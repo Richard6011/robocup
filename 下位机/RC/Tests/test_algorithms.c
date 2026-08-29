@@ -16,6 +16,8 @@
 
 static uint16_t s_bridge_inputs[2][2];
 static bool s_bridge_enabled;
+static unsigned s_bridge_begin_count;
+static unsigned s_bridge_end_count;
 static int32_t s_encoder_left;
 static int32_t s_encoder_right;
 
@@ -35,25 +37,42 @@ static void bridge_set_enabled(bool enabled) {
   s_bridge_enabled = enabled;
 }
 
+static void bridge_begin_update(void) { ++s_bridge_begin_count; }
+static void bridge_end_update(void) { ++s_bridge_end_count; }
+
 static void test_at8236(void) {
-  const At8236Io io = {bridge_set_inputs, bridge_set_enabled};
+  const At8236Io io = {
+      .set_inputs = bridge_set_inputs,
+      .set_enabled = bridge_set_enabled,
+      .begin_update = bridge_begin_update,
+      .end_update = bridge_end_update,
+  };
   const MotorBackend *backend;
   WheelPwm output = {500, -700};
 
   memset(s_bridge_inputs, 0, sizeof(s_bridge_inputs));
+  s_bridge_begin_count = 0U;
+  s_bridge_end_count = 0U;
+  assert(!AT8236_Init(NULL, AT8236_STOP_COAST));
+  assert(!AT8236_IsReady());
+  assert(AT8236_GetMotorBackend() == NULL);
   assert(AT8236_Init(&io, AT8236_STOP_COAST));
+  assert(AT8236_IsReady());
   backend = AT8236_GetMotorBackend();
   assert(backend != NULL);
   assert(backend->apply(output));
   assert(s_bridge_enabled);
   assert(s_bridge_inputs[0][0] == 500U && s_bridge_inputs[0][1] == 0U);
   assert(s_bridge_inputs[1][0] == 0U && s_bridge_inputs[1][1] == 700U);
+  assert(s_bridge_begin_count == s_bridge_end_count);
   Motor_Init(backend);
   Motor_EmergencyStop();
   assert(!Motor_SetOutput(output));
   assert(Motor_IsEmergencyStopped());
   Motor_ClearEmergencyStop();
   assert(Motor_SetOutput(output));
+  assert(backend->apply((WheelPwm){0, 0}));
+  assert(!s_bridge_enabled);
   backend->stop();
   assert(!s_bridge_enabled);
 }
@@ -257,7 +276,17 @@ static void test_remote_control(void) {
 static void test_encoder_wrap_and_accumulation(void) {
   const EncoderBackend backend = {encoder_read_counts};
   ChassisConfig chassis = {0.10F, 0.40F, 1000U, 1.0F, 1, -1};
+  EncoderCounter16 counter16;
   int64_t left, right;
+
+  /* 验证TIM3硬件16位计数器的正向和反向回绕扩展。 */
+  EncoderCounter16_Reset(&counter16);
+  assert(EncoderCounter16_Update(&counter16, 65534U) == 0);
+  assert(EncoderCounter16_Update(&counter16, 65535U) == 1);
+  assert(EncoderCounter16_Update(&counter16, 0U) == 2);
+  assert(EncoderCounter16_Update(&counter16, 65535U) == 1);
+  assert(EncoderCounter16_Update(&counter16, 65534U) == 0);
+
   s_encoder_left = INT32_MAX;
   s_encoder_right = INT32_MIN;
   Encoder_Init(&backend, &chassis);

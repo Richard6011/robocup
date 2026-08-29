@@ -2,7 +2,7 @@
 
 static const MotorBackend *s_backend;
 static WheelPwm s_last_output;
-static bool s_emergency_stopped;
+static volatile bool s_emergency_stopped;
 
 static int16_t clamp_pwm(int16_t value) {
   /* 通用层再次限幅，防止上层配置或通信异常越过驱动范围。 */
@@ -28,6 +28,7 @@ bool Motor_IsBound(void) {
 }
 
 bool Motor_SetOutput(WheelPwm output) {
+  bool applied;
   if (s_emergency_stopped) {
     Motor_StopSafe();
     return false;
@@ -35,11 +36,28 @@ bool Motor_SetOutput(WheelPwm output) {
   /* 急停锁存检查必须先于后端调用。 */
   output.left = clamp_pwm(output.left);
   output.right = clamp_pwm(output.right);
-  s_last_output = output;
   if (!Motor_IsBound()) {
     return false;
   }
-  return s_backend->apply(output);
+  applied = s_backend->apply(output);
+  /*
+   * FaultTask可能在首次检查后抢占本任务并锁存急停。再次检查可保证
+   * 被抢占的旧控制周期不会在故障处理返回后重新留下非零PWM。
+   */
+  if (s_emergency_stopped) {
+    s_backend->stop();
+    s_last_output.left = 0;
+    s_last_output.right = 0;
+    return false;
+  }
+  if (applied) {
+    s_last_output = output;
+  } else {
+    /* 后端失败时其契约要求安全停止，软件快照也必须同步归零。 */
+    s_last_output.left = 0;
+    s_last_output.right = 0;
+  }
+  return applied;
 }
 
 void Motor_StopSafe(void) {
