@@ -1,12 +1,13 @@
 # 侦查机器人下位机
 
-当前版本：`v1.2.17`
+当前版本：`v1.2.18`
 
 本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
 上位机使用RK3588并运行Ubuntu 22.04与ROS 2 Humble，负责视觉感知、任务决策、导航和道路/嫌疑人/物体/涵洞/障碍物识别。下位机不运行ROS或micro-ROS，而是通过稳定的二进制UART协议接收车体速度并回传里程计、IMU和诊断状态。
 
 完整串口协议见 [UART_PROTOCOL.md](UART_PROTOCOL.md)，各消息的逐字段说明见 [UART_MESSAGES.md](UART_MESSAGES.md)。当前引脚和外设连接审计见 [PINOUT_AUDIT.md](PINOUT_AUDIT.md)。
+当前待实测、待填写和整车验收项目见 [DEBUG_VALIDATION_CHECKLIST.md](DEBUG_VALIDATION_CHECKLIST.md)。
 
 ## 当前状态
 
