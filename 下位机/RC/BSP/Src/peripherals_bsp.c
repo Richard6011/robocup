@@ -139,16 +139,16 @@ static bool imu_transfer(const uint8_t *tx, uint8_t *rx, size_t length,
   if ((tx == 0) || (rx == 0) || (length == 0U) || (length > UINT16_MAX)) {
     return false;
   }
-  return HAL_SPI_TransmitReceive(&hspi4, (uint8_t *)tx, rx,
+  return HAL_SPI_TransmitReceive(&hspi1, (uint8_t *)tx, rx,
                                  (uint16_t)length, timeout_ms) == HAL_OK;
 }
 
 static bool imu_set_high_speed(bool high_speed) {
-  /* SPI4=120 MHz：/128=937.5 kHz，/16=7.5 MHz。 */
-  if (HAL_SPI_GetState(&hspi4) == HAL_SPI_STATE_BUSY) return false;
-  hspi4.Init.BaudRatePrescaler = high_speed ? SPI_BAUDRATEPRESCALER_16
-                                            : SPI_BAUDRATEPRESCALER_128;
-  return HAL_SPI_Init(&hspi4) == HAL_OK;
+  /* SPI1=480 MHz：/256=1.875 MHz，/64=7.5 MHz。 */
+  if (HAL_SPI_GetState(&hspi1) == HAL_SPI_STATE_BUSY) return false;
+  hspi1.Init.BaudRatePrescaler = high_speed ? SPI_BAUDRATEPRESCALER_64
+                                            : SPI_BAUDRATEPRESCALER_256;
+  return HAL_SPI_Init(&hspi1) == HAL_OK;
 }
 
 static void peripheral_delay_ms(uint32_t delay_ms) {

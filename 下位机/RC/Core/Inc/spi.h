@@ -15,10 +15,10 @@ extern "C" {
 
 #include "main.h"
 
-extern SPI_HandleTypeDef hspi4;
+extern SPI_HandleTypeDef hspi1;
 
-/* PE12/PE13/PE14 上的 SPI4，供 ICM42688 专用。 */
-void MX_SPI4_Init(void);
+/* PA5/PA6/PA7 上的 SPI1，供 ICM42688 专用；PA4 由 GPIO 软件控制片选。 */
+void MX_SPI1_Init(void);
 
 #ifdef __cplusplus
 }

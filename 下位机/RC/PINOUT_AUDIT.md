@@ -1,6 +1,6 @@
 # STM32H743VIT6 当前引脚与连接审计
 
-本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.18**。
+本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.19**。
 
 审计依据：`h743_car.ioc`、`Core/Inc/main.h`、`Core/Src/gpio.c`、`Core/Src/stm32h7xx_hal_msp.c`、`Core/Src/main.c`、`BSP/Src/peripherals_bsp.c` 和 `Config/car_config.h`。
 
@@ -22,10 +22,10 @@
 | `PB8` | `I2C1_SCL` | 复用开漏，`AF4` | 内部上拉、极高速度 | MCU时钟输出 | SSD1306 SCL；必须外接上拉到3.3V | 已实现 |
 | `PB9` | `I2C1_SDA` | 复用开漏，`AF4` | 内部上拉、极高速度 | 双向数据 | SSD1306 SDA；必须外接上拉到3.3V | 已实现 |
 | `PE10` | `IMU_INT1` | EXTI上升沿输入 | 无上下拉 | 高电平脉冲有效 | ICM42688 INT1数据就绪 | 已实现 |
-| `PE11` | `IMU_CS` | 推挽输出 | 无上下拉、高速 | 低电平有效；初始化先输出高 | ICM42688 nCS | 已实现 |
-| `PE12` | `SPI4_SCK` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU时钟输出 | ICM42688 SCLK | 已实现 |
-| `PE13` | `SPI4_MISO` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输入 | ICM42688 SDO | 已实现 |
-| `PE14` | `SPI4_MOSI` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输出 | ICM42688 SDI | 已实现 |
+| `PA4` | `IMU_CS` | 推挽输出 | 无上下拉、高速 | 低电平有效；初始化先输出高 | ICM42688 nCS；使用软件片选 | 已实现 |
+| `PA5` | `SPI1_SCK` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU时钟输出 | ICM42688 SCLK | 已实现 |
+| `PA6` | `SPI1_MISO` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输入 | ICM42688 SDO | 已实现 |
+| `PA7` | `SPI1_MOSI` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输出 | ICM42688 SDI | 已实现 |
 | `PA8` | `MOTOR_LEFT_IN1` | `TIM1_CH1`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 左侧AT8236 IN1 | 已实现 |
 | `PA9` | `MOTOR_LEFT_IN2` | `TIM1_CH2`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 左侧AT8236 IN2 | 已实现 |
 | `PA10` | `MOTOR_RIGHT_IN1` | `TIM1_CH3`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 右侧AT8236 IN1 | 已实现 |
@@ -94,19 +94,19 @@
 
 MCU内部上拉阻值较大，只能改善复位或空闲状态，不能替代外部I²C上拉。如果模块已经自带上拉，应测量等效阻值，避免并联后阻值过小。
 
-### 2.6 PE10～PE14 / ICM42688 SPI4
+### 2.6 PA4～PA7、PE10 / ICM42688 SPI1
 
 | ICM42688信号 | MCU引脚 | 方向/要求 |
 |---|---|---|
 | `INT1` | `PE10` | IMU→MCU，推挽、高电平、100µs数据就绪脉冲 |
-| `nCS` | `PE11` | MCU→IMU，低电平有效，上电和空闲保持高 |
-| `SCLK` | `PE12` | MCU→IMU，SPI Mode 0 |
-| `SDO/MISO` | `PE13` | IMU→MCU |
-| `SDI/MOSI` | `PE14` | MCU→IMU |
+| `nCS` | `PA4` | MCU→IMU，软件GPIO片选，低电平有效，上电和空闲保持高 |
+| `SCLK` | `PA5` | MCU→IMU，SPI1，SPI Mode 0 |
+| `SDO/MISO` | `PA6` | IMU→MCU，SPI1 MISO |
+| `SDI/MOSI` | `PA7` | MCU→IMU，SPI1 MOSI |
 | `VDD/VDDIO` | — | 按模块规格接3.3V并就近去耦 |
 | `GND` | — | 与MCU共地 |
 
-SPI4内核时钟为120MHz。初始化、软复位和`WHO_AM_I`阶段使用`/128`，约937.5kHz；身份和配置回读成功后切换为`/16`，约7.5MHz，低于ICM42688允许的24MHz SPI上限。驱动验证`WHO_AM_I=0x47`，配置加速度计±4g、陀螺仪±2000°/s和200Hz ODR。
+SPI1内核时钟为480MHz。初始化、软复位和`WHO_AM_I`阶段使用`/256`，约1.875MHz；身份和配置回读成功后切换为`/64`，约7.5MHz，低于ICM42688允许的24MHz SPI上限。驱动验证`WHO_AM_I=0x47`，配置加速度计±4g、陀螺仪±2000°/s和200Hz ODR。
 
 INT1使用EXTI15_10中断，优先级为6，只在线程标志中通知`ImuTask`。任务执行SPI读取、单位换算和姿态估算；中断中不执行浮点计算。若INT1暂时丢失，任务以10ms有限等待进行兜底读取；持续通信失败后自动重新初始化，并让里程计退化为纯编码器模式。
 
@@ -213,7 +213,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 | 喇叭 | GPIO/PWM | 未分配 | 后续扩展 |
 | UID 读卡器 | 取决于模块接口 | 未分配 | 后续扩展 |
 
-当前已确认的业务GPIO还包括SSD1306的`PB8/PB9`、ICM42688的`PE10～PE14`、电机PWM的`PA8～PA11`以及编码器的`PA15/PB3/PC6/PC7`；其他已列资源属于SWD、时钟或W25QXX保留。
+当前已确认的业务GPIO还包括SSD1306的`PB8/PB9`、ICM42688的`PA4～PA7/PE10`、电机PWM的`PA8～PA11`以及编码器的`PA15/PB3/PC6/PC7`；其他已列资源属于SWD、时钟或W25QXX保留。
 
 ## 6. 冲突检查结论
 
@@ -225,8 +225,8 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - PA13/PA14 仍保持 SWD；
 - 六个 W25QXX 引脚处于锁定状态，没有被其他外设复用。
 - PB8/PB9未使用被保留的PB6，I²C1与W25QXX无重叠；
-- PE10～PE14未占用K1所在PE3或W25QXX所在PE2；
-- SPI4、I²C1和USART3分别使用独立外设实例。
+- PA4～PA7和PE10未占用K1所在PE3或W25QXX所在PE2；
+- SPI1、I²C1和USART3分别使用独立外设实例。
 - PA8～PA11、PA15/PB3和PC6/PC7没有占用W25QXX、OLED、IMU、USART3或按键引脚；
 - PA15/PB3只与完整JTAG复用，当前Serial Wire模式仍保留PA13/PA14的SWD调试能力；
 - TIM1、TIM2、TIM3与作为HAL时基的TIM6相互独立。
@@ -249,7 +249,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - [ ] 找到 W25QXX CS 并确认上电默认无效。
 - [ ] 确认 25 MHz HSE 晶振起振，测量或通过 `HSERDY` 确认就绪。
 - [ ] 确认PB8/PB9各有合适的3.3V外部上拉，并测量I²C波形。
-- [ ] 确认PE11上电为高，SPI4的SCK/MISO/MOSI方向与模块丝印一致。
+- [ ] 确认PA4上电为高，SPI1的PA5/PA6/PA7方向与模块丝印一致。
 - [ ] 确认PE10能看到约200Hz的INT1上升沿脉冲。
 - [ ] IMU/OLED的`CAR_HW_*_BOUND`已启用；只在接线与本文一致时烧录运行。
 - [ ] 断开VM时确认PA8～PA11复位和安全停止状态均为低，并测量PWM频率为20kHz。

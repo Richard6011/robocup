@@ -53,7 +53,7 @@ void MX_GPIO_Init(void)
   /* LED0 is active low. Keep it off before changing the pin mode. */
   HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_SET);
 
-  /* ICM42688 的 CS 低电平有效，必须在 SPI 引脚初始化前保持为高。 */
+  /* ICM42688 的 PA4 软件片选低电平有效，必须在 SPI1 初始化前保持为高。 */
   HAL_GPIO_WritePin(IMU_CS_GPIO_Port, IMU_CS_Pin, GPIO_PIN_SET);
 
   GPIO_InitStruct.Pin = LED0_Pin;
@@ -70,7 +70,7 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pin = K2_Pin;
   HAL_GPIO_Init(K2_GPIO_Port, &GPIO_InitStruct);
 
-  /* IMU CS 使用软件片选，任何复位、故障和空闲阶段均保持高电平。 */
+  /* PA4 使用软件片选，便于驱动精确包围一次寄存器事务；空闲阶段保持高。 */
   GPIO_InitStruct.Pin = IMU_CS_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
