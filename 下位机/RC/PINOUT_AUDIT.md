@@ -1,6 +1,6 @@
 # STM32H743VIT6 当前引脚与连接审计
 
-本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.19**。
+本文档记录当前工程中已经出现在 `.ioc`、CubeMX 生成代码或板级代码中的引脚，以及尚未绑定的外设接口。文档版本为 **v1.2.20**。
 
 审计依据：`h743_car.ioc`、`Core/Inc/main.h`、`Core/Src/gpio.c`、`Core/Src/stm32h7xx_hal_msp.c`、`Core/Src/main.c`、`BSP/Src/peripherals_bsp.c` 和 `Config/car_config.h`。
 
@@ -15,6 +15,10 @@
 | `PC5` | `K2` | GPIO 输入 | 内部上拉 | 按下为低 | 推荐按键一端接 PC5，另一端接 GND；用于远程使能、停止和故障恢复 | 已实现 |
 | `PD8` | `USART3_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | 连接上位机或 USB-TTL 的 RX | 已实现 |
 | `PD9` | `USART3_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | 连接上位机或 USB-TTL 的 TX | 已实现 |
+| `PD5` | `USART2_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | 辅助串口1 TX，业务待绑定 | 已初始化 |
+| `PD6` | `USART2_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | 辅助串口1 RX，业务待绑定 | 已初始化 |
+| `PC10` | `UART4_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 辅助串口2 TX，业务待绑定 | 已初始化 |
+| `PC11` | `UART4_RX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输入 | 辅助串口2 RX，业务待绑定 | 已初始化 |
 | `PA13` | `SWDIO` | SWD 专用复用 | 由调试器管理 | 双向调试数据 | 连接 ST-LINK/J-LINK SWDIO | 保留 |
 | `PA14` | `SWCLK` | SWD 专用复用 | 由调试器管理 | 调试时钟输入 | 连接 ST-LINK/J-LINK SWCLK | 保留 |
 | `PH0` | `RCC_OSC_IN` | HSE 外部晶振输入 | 由 RCC 管理 | 晶振输入 | 25 MHz 外部晶振 OSC_IN 端 | 已统一为 HSE |
@@ -80,6 +84,15 @@
 3. 不得将 RS-232 电平直接接入 PD8/PD9。
 4. 不得让 5 V TTL TX 直接驱动 PD9。
 5. 该 UART 是二进制协议通道，不应混入 `printf` 文本。
+
+### 2.4.1 PD5/PD6、PC10/PC11 / 辅助串口
+
+| 端口 | TX | RX | 参数 | 当前使用方式 |
+|---|---|---|---|---|
+| USART2 | `PD5` | `PD6` | 115200、8N1、无流控 | `huart2`，HAL轮询接口，业务待绑定 |
+| UART4 | `PC10` | `PC11` | 115200、8N1、无流控 | `huart4`，HAL轮询接口，业务待绑定 |
+
+两路辅助串口只完成时钟、GPIO复用和UART外设初始化，没有分配DMA Stream、没有启用UART IRQ，也没有创建接收任务。因此它们不会抢占USART3的DMA资源，收到的数据也不会进入ROS协议解析器或改变远程安全状态。连接要求与USART3相同：3.3V TTL、TX/RX交叉、GND共地，禁止RS-232电平和5V输入。
 
 ### 2.5 PB8/PB9 / SSD1306 I²C1
 
@@ -202,7 +215,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 
 - TIM6 用作 HAL 时间基准和单调时间来源，没有外部输出脚。
 - TIM1提供四路20kHz电机PWM；TIM2/TIM3工作在硬件正交编码器模式，均不使用中断或DMA。
-- `DMA1_Stream0/1` 服务 USART3，不对应额外 GPIO。
+- `DMA1_Stream0/1` 只服务 USART3，不对应额外 GPIO；USART2和UART4当前不占用DMA。
 - FreeRTOS、MPU 和 D-Cache 配置不占用外部 GPIO。
 
 ## 5. 仍未绑定的外设
@@ -220,13 +233,14 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 当前 `.ioc` 没有发现以下分配冲突：
 
 - PD8/PD9 未与 W25QXX 保留脚重叠；
+- PD5/PD6和PC10/PC11未与现有电机、编码器、IMU、OLED或W25QXX保留脚重叠；
 - PA1 未与 SWD 重叠；
 - PE3/PC5 未与 USART3 重叠；
 - PA13/PA14 仍保持 SWD；
 - 六个 W25QXX 引脚处于锁定状态，没有被其他外设复用。
 - PB8/PB9未使用被保留的PB6，I²C1与W25QXX无重叠；
 - PA4～PA7和PE10未占用K1所在PE3或W25QXX所在PE2；
-- SPI1、I²C1和USART3分别使用独立外设实例。
+- SPI1、I²C1、USART2、USART3和UART4分别使用独立外设实例。
 - PA8～PA11、PA15/PB3和PC6/PC7没有占用W25QXX、OLED、IMU、USART3或按键引脚；
 - PA15/PB3只与完整JTAG复用，当前Serial Wire模式仍保留PA13/PA14的SWD调试能力；
 - TIM1、TIM2、TIM3与作为HAL时基的TIM6相互独立。
@@ -241,10 +255,11 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 
 ## 7. 上电前核对清单
 
-- [ ] 对照原理图逐根确认 PA1、PE3、PC5、PD8、PD9 网络。
+- [ ] 对照原理图逐根确认 PA1、PE3、PC5、PD5、PD6、PD8、PD9、PC10、PC11 网络。
 - [ ] 测量 PA1 复位和初始化后的电平，确认 LED 低电平点亮。
 - [ ] 测量 K1/K2 释放为高、按下为低。
 - [ ] 确认 USB-UART 为 3.3 V TTL、TX/RX 交叉、GND 共地。
+- [ ] 分别短接PD5/PD6和PC10/PC11进行115200回环测试，确认两个辅助串口可独立收发。
 - [ ] 确认 PB2、PB6、PD11、PD12、PD13、PE2 未被新功能占用。
 - [ ] 找到 W25QXX CS 并确认上电默认无效。
 - [ ] 确认 25 MHz HSE 晶振起振，测量或通过 `HSERDY` 确认就绪。

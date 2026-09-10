@@ -1,6 +1,6 @@
 # STM32H743 RoboCup 下位机待验证与待标定清单
 
-当前工程版本：**v1.2.19**
+当前工程版本：**v1.2.20**
 适用工程：`h743_car`，STM32H743VIT6，FreeRTOS，ROS 2 UART 下位机。
 
 本文档是对当前源码、`.ioc`、链接脚本和现有测试的调试审计结果。它把“必须根据实物填写的参数”“必须用仪器确认的波形”“必须与上位机联调的行为”和“目前已知的限制”分开列出。文档不能替代原理图、数据手册和上板测试。
@@ -154,6 +154,8 @@ PH0/PH1按无源25MHz外部晶振配置，`HSE_VALUE=25000000`，PLL为`M=5、N=
 ## 7. UART/ROS 2 联调项目
 
 协议详见 [UART_PROTOCOL.md](UART_PROTOCOL.md) 和 [UART_MESSAGES.md](UART_MESSAGES.md)。当前串口为USART3，PD8 TX、PD9 RX、921600、8N1、3.3V TTL，无序号、无COBS。
+
+另外初始化了两个尚未绑定业务的辅助串口：USART2使用PD5/PD6，UART4使用PC10/PC11，二者均为115200、8N1、无流控，目前仅支持HAL轮询收发，不启用DMA或中断。上板时分别做TX/RX回环测试；后续若改为中断或DMA模式，必须重新分配DMA Stream、设置符合FreeRTOS要求的中断优先级，并补充接收缓冲和溢出处理。
 
 - 确认TX/RX交叉、GND共地、USB-TTL为3.3V逻辑，不能直接接RS-232或5V TX。
 - HELLO后检查`HELLO_INFO.capabilities`与实际绑定宏一致。
