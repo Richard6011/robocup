@@ -1,6 +1,6 @@
 # 侦查机器人下位机
 
-当前版本：`v1.2.20`
+当前版本：`v1.2.22`
 
 本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
@@ -17,7 +17,8 @@
 | FreeRTOS任务与heartbeat | 已实现 | PA1低电平点亮，每500ms翻转 |
 | USART3二进制通信 | 已实现 | PD8 TX、PD9 RX、921600 8N1、DMA循环RX |
 | USART2辅助串口 | 已初始化、业务待绑定 | PD5 TX、PD6 RX、115200 8N1、轮询接口 |
-| UART4辅助串口 | 已初始化、业务待绑定 | PC10 TX、PC11 RX、115200 8N1、轮询接口 |
+| UART4语音模块 | 已实现 | PC10 TX、9600 8N1、单向发送，`Speaker_Speak()` |
+| UART5辅助串口 | 已初始化、业务待绑定 | PC12 TX、PD2 RX、115200 8N1、轮询接口 |
 | 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
 | 远程安全状态机 | 已实现 | K2物理使能、READY/ARMED状态和250ms命令超时停车 |
 | 双轮PID与AT8236驱动 | 已绑定 | 两片单通道AT8236；TIM1四路20kHz PWM，PA8～PA11 |
@@ -25,7 +26,8 @@
 | ICM42688及姿态估算 | 已绑定 | SPI1：PA5/PA6/PA7，CS=PA4，INT1=PE10 |
 | SSD1306状态显示 | 已绑定 | I2C1：PB8/PB9，7位地址0x3C，目标400kHz |
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
-| 喇叭、UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
+| 喇叭/语音模块 | 已实现 | UART4：PC10 TX，9600 8N1；播放接口为`Speaker_Speak()` |
+| UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
 
 电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
@@ -82,7 +84,7 @@ ROS约定：X向前、Y向左、Z向上；正`angular.z`表示左转；长度、
 ```text
 Core/        CubeMX/HAL初始化、中断和FreeRTOS入口
 BSP/         板级GPIO、USART3 DMA、时间和外设后端
-Drivers/     AT8236、Motor、Encoder、ICM42688、SSD1306
+Drivers/     AT8236、Motor、Encoder、ICM42688、SSD1306、Speaker
 Components/  PID、协议、按键、IMU估算、里程计和循迹算法
 App/         远程状态机、协议消息、任务和故障管理
 Config/      周期、限值、底盘参数和硬件绑定开关
@@ -116,8 +118,9 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PD9 | USART3_RX | 临时上位机控制串口 |
 | PD5 | USART2_TX | 辅助串口1发送，115200 8N1，业务待绑定 |
 | PD6 | USART2_RX | 辅助串口1接收，115200 8N1，业务待绑定 |
-| PC10 | UART4_TX | 辅助串口2发送，115200 8N1，业务待绑定 |
-| PC11 | UART4_RX | 辅助串口2接收，115200 8N1，业务待绑定 |
+| PC10 | UART4_TX | 语音模块发送，9600 8N1，只发不收 |
+| PC12 | UART5_TX | 辅助串口2发送，115200 8N1，业务待绑定 |
+| PD2 | UART5_RX | 辅助串口2接收，115200 8N1，业务待绑定 |
 | PA13/PA14 | SWD | 保留 |
 | PH0/PH1 | 25MHz HSE 外部晶振 | 外部高速时钟，参与 PLL，保留 |
 | PB6/PD12/PD13/PE2/PB2/PD11 | W25QXX | 保留且不复用 |
@@ -137,7 +140,17 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PC6 | TIM3_CH1 | 右编码器A相，硬件x4计数 |
 | PC7 | TIM3_CH2 | 右编码器B相，硬件x4计数 |
 
-三路串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。通过USB转串口连接PC时应使用3.3V适配器、交叉连接TX/RX并共地。USART3专用于ROS二进制协议；USART2和UART4当前只完成HAL初始化，没有DMA、IRQ、任务或业务协议，可分别通过`huart2`和`huart4`使用轮询收发接口。
+四路串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART3专用于ROS二进制协议；USART2和UART5仍为115200 8N1双向轮询辅助串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
+
+### UART4语音模块
+
+调用`Speaker_Speak(ARRIVE_8)`即可请求播放第8首提示音。驱动发送6字节帧：
+
+```text
+AA 07 02 ID_H ID_L SUM8
+```
+
+其中`SUM8`为前5个字节求和的低8位。当前注册的音频枚举为`ARRIVE_1`～`ARRIVE_12`；越界编号、UART忙或HAL发送失败时函数返回`false`。语音模块连接为`PC10 -> 模块RX`，模块不向MCU回传数据。
 
 SSD1306 的 SCL/SDA 必须各自通过约 2.2～4.7kΩ 电阻上拉到 3.3V；MCU 内部上拉只用于改善空闲状态，不能替代外部上拉。ICM42688 使用 3.3V 逻辑，SPI1 在初始化阶段约 1.875MHz，通过 WHO_AM_I 和配置回读后切换到约 7.5MHz。
 
@@ -240,4 +253,4 @@ gcc -std=c11 -Wall -Wextra -Werror `
 - 机械参数为零时不会验收距离、速度和转角精度。
 - AT8236当前按不带`nFAULT`的型号实现；如果实物为AT8236N，应另行分配故障输入并增加外部上拉。
 - 第一版不使用IWDG。
-- 8路循迹、喇叭和UID读卡器当前不参与运行。
+- 8路循迹和UID读卡器当前不参与运行；UART4语音模块可由`Speaker_Speak()`调用。

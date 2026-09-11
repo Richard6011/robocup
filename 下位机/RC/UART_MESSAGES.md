@@ -1,6 +1,6 @@
 # UART 消息类型详细说明
 
-本文档说明当前版本 **v1.2.20** 中 RK3588/ROS 2 上位机与 STM32H743 下位机使用的消息。协议标识为 `1`。当前协议采用 `55 AA + TYPE + LENGTH + PAYLOAD + CRC8` 帧，帧无序号、无通用时间戳；帧封装和 CRC 算法见 [UART_PROTOCOL.md](UART_PROTOCOL.md)。
+本文档说明当前版本 **v1.2.22** 中 RK3588/ROS 2 上位机与 STM32H743 下位机使用的消息。协议标识为 `1`。当前协议采用 `55 AA + TYPE + LENGTH + PAYLOAD + CRC8` 帧，帧无序号、无通用时间戳；帧封装和 CRC 算法见 [UART_PROTOCOL.md](UART_PROTOCOL.md)。UART4语音模块帧不属于ROS协议，定义见[README.md](README.md)。
 
 本版本的完整消息集合见下表，覆盖建链、使能、速度控制、应答、状态和传感器遥测。
 

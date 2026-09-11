@@ -228,13 +228,31 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_UART4_CLK_ENABLE();
     __HAL_RCC_GPIOC_CLK_ENABLE();
 
-    /* 辅助串口2：PC10=UART4_TX、PC11=UART4_RX，不使用DMA和中断。 */
-    GPIO_InitStruct.Pin = GPIO_PIN_10 | GPIO_PIN_11;
+    /* 语音模块：PC10=UART4_TX；PC11不复用，避免误接收或产生无用引脚占用。 */
+    GPIO_InitStruct.Pin = GPIO_PIN_10;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
     GPIO_InitStruct.Alternate = GPIO_AF8_UART4;
     HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    return;
+  }
+
+  if (huart->Instance == UART5) {
+    __HAL_RCC_UART5_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+
+    /* 辅助串口3：PC12=UART5_TX、PD2=UART5_RX，不使用DMA和中断。 */
+    GPIO_InitStruct.Pin = GPIO_PIN_12;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Alternate = GPIO_AF8_UART5;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+    GPIO_InitStruct.Pin = GPIO_PIN_2;
+    HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
     return;
   }
 
@@ -294,7 +312,14 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef *huart) {
 
   if (huart->Instance == UART4) {
     __HAL_RCC_UART4_CLK_DISABLE();
-    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_10 | GPIO_PIN_11);
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_10);
+    return;
+  }
+
+  if (huart->Instance == UART5) {
+    __HAL_RCC_UART5_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_12);
+    HAL_GPIO_DeInit(GPIOD, GPIO_PIN_2);
     return;
   }
 
