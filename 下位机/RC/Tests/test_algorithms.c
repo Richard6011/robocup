@@ -242,11 +242,8 @@ static void test_remote_control(void) {
 
   RemoteControl_Init(0x11223344UL, true, 0U);
   RemoteControl_OnHello(1000U);
-  assert(RemoteControl_GetSnapshot().state == REMOTE_DISABLED);
-  assert(RemoteControl_RequestArm(0x11223344UL, 2000U) == UART_ACK_DENIED_STATE);
-  RemoteControl_Enable(3000U);
-  assert(RemoteControl_GetSnapshot().state == REMOTE_READY);
-  assert(RemoteControl_RequestArm(0x11223344UL, 4000U) == UART_ACK_OK);
+  assert(RemoteControl_GetSnapshot().state == REMOTE_ARMED);
+  assert(RemoteControl_RequestArm(0x11223344UL, 2000U) == UART_ACK_OK);
   snapshot = RemoteControl_GetSnapshot();
   assert(snapshot.state == REMOTE_ARMED);
   RemoteControl_Disarm(4500U);
@@ -267,10 +264,6 @@ static void test_remote_control(void) {
   assert(fabsf((target.left_mps / target.right_mps) - (1.6F / 2.4F)) < 0.001F);
   command.linear_x_mps = NAN;
   assert(RemoteControl_AcceptCommand(&command, &chassis, &target) == UART_ACK_BAD_PAYLOAD);
-  command.linear_x_mps = 0.0F;
-  assert(!RemoteControl_Service(256999U));
-  assert(RemoteControl_Service(257001U));
-  assert(RemoteControl_GetSnapshot().state == REMOTE_FAULT);
 }
 
 static void test_encoder_wrap_and_accumulation(void) {

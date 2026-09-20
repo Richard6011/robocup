@@ -17,7 +17,8 @@ typedef enum {
   UART_MSG_HELLO_REQ = 0x01,          /* 主机 -> MCU：协议版本握手。 */
   UART_MSG_ARM_REQUEST = 0x10,        /* 主机 -> MCU：请求进入 ARMED。 */
   UART_MSG_DISARM = 0x11,             /* 主机 -> MCU：立即停车并解除运行。 */
-  UART_MSG_CMD_VEL = 0x12,            /* 主机 -> MCU：线速度/角速度命令。 */
+  UART_MSG_CMD_VEL = 0x12,            /* 主机 -> MCU：旧版线速度/角速度命令。 */
+  UART_MSG_MOTION_ACTION = 0x13,      /* 主机 -> MCU：WASD离散动作。 */
   UART_MSG_ACK = 0x80,                /* MCU -> 主机：管理命令结果。 */
   UART_MSG_HELLO_INFO = 0x81,         /* MCU -> 主机：协议、能力和状态信息。 */
   UART_MSG_ODOM_STATE = 0x90,         /* MCU -> 主机：编码器/融合里程计。 */

@@ -6,6 +6,8 @@
 
 当前没有完整原理图和连接器定义，因此本文档只能确认软件配置和预期连接方向，不能替代原理图、PCB 走线和实物测量。
 
+2026-09-19 更新：ROS主链路已迁到 USART2 PD5/PD6，经现有 Link / COM9；ASCII调参停用，USART3不再承载ROS。下文旧DMA分配仍保留初始化，但不用于当前ROS收发。
+
 ## 1. 当前已分配引脚
 
 | MCU 引脚 | 软件功能 | 当前模式 | 上下拉/速度 | 有效电平或方向 | 连接方向/说明 | 状态 |
@@ -13,10 +15,10 @@
 | `PA1` | `LED0` | 推挽输出 | 无上下拉，低速 | 低电平点亮；初始化先输出高 | 板载 LED 节点；若为灌电流接法，通常为 `3.3V -> 电阻 -> LED -> PA1` | 已实现 |
 | `PE3` | `K1` | GPIO 输入 | 内部上拉 | 按下为低 | 推荐按键一端接 PE3，另一端接 GND | 已实现 |
 | `PC5` | `K2` | GPIO 输入 | 内部上拉 | 按下为低 | 推荐按键一端接 PC5，另一端接 GND；用于远程使能、停止和故障恢复 | 已实现 |
-| `PD8` | `USART3_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | 连接上位机或 USB-TTL 的 RX | 已实现 |
-| `PD9` | `USART3_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | 连接上位机或 USB-TTL 的 TX | 已实现 |
-| `PD5` | `USART2_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | 辅助串口1 TX，业务待绑定 | 已初始化 |
-| `PD6` | `USART2_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | 辅助串口1 RX，业务待绑定 | 已初始化 |
+| `PD8` | `USART3_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | 备用，当前未绑定ROS | 已实现 |
+| `PD9` | `USART3_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | 备用，当前未绑定ROS | 已实现 |
+| `PD5` | `USART2_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | ROS二进制遥测 TX，经Link，921600 8N1 | 已实现 |
+| `PD6` | `USART2_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | ROS二进制命令 RX，经Link，921600 8N1 | 已实现 |
 | `PC10` | `UART4_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 语音模块 RX；9600 8N1，单向发送 | 已实现 |
 | `PC12` | `UART5_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 辅助串口2 TX，业务待绑定 | 已初始化 |
 | `PD2` | `UART5_RX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输入 | 辅助串口2 RX，业务待绑定 | 已初始化 |
@@ -31,10 +33,10 @@
 | `PA5` | `SPI1_SCK` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU时钟输出 | ICM42688 SCLK | 已实现 |
 | `PA6` | `SPI1_MISO` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输入 | ICM42688 SDO | 已实现 |
 | `PA7` | `SPI1_MOSI` | 复用推挽，`AF5` | 无上下拉、极高速度 | MCU数据输出 | ICM42688 SDI | 已实现 |
-| `PA8` | `MOTOR_LEFT_IN1` | `TIM1_CH1`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 左侧AT8236 IN1 | 已实现 |
-| `PA9` | `MOTOR_LEFT_IN2` | `TIM1_CH2`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 左侧AT8236 IN2 | 已实现 |
-| `PA10` | `MOTOR_RIGHT_IN1` | `TIM1_CH3`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 右侧AT8236 IN1 | 已实现 |
-| `PA11` | `MOTOR_RIGHT_IN2` | `TIM1_CH4`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 右侧AT8236 IN2 | 已实现 |
+| `PA8` | `MOTOR_RIGHT_IN1` | `TIM1_CH1`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 右侧(B组)AT8236 IN1 | 已实现 |
+| `PA9` | `MOTOR_RIGHT_IN2` | `TIM1_CH2`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 右侧(B组)AT8236 IN2 | 已实现 |
+| `PA10` | `MOTOR_LEFT_IN1` | `TIM1_CH3`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 左侧(A组)AT8236 IN1 | 已实现 |
+| `PA11` | `MOTOR_LEFT_IN2` | `TIM1_CH4`，`AF1` PWM | 下拉、高速 | MCU输出，20kHz | 左侧(A组)AT8236 IN2 | 已实现 |
 | `PA15` | `ENC_LEFT_A` | `TIM2_CH1`，`AF1` | 内部上拉、高速 | MCU输入 | 左编码器A相 | 已实现 |
 | `PB3` | `ENC_LEFT_B` | `TIM2_CH2`，`AF1` | 内部上拉、高速 | MCU输入 | 左编码器B相 | 已实现 |
 | `PC6` | `ENC_RIGHT_A` | `TIM3_CH1`，`AF2` | 内部上拉、高速 | MCU输入 | 右编码器A相 | 已实现 |
@@ -90,11 +92,11 @@
 
 | 端口 | TX | RX | 参数 | 当前使用方式 |
 |---|---|---|---|---|
-| USART2 | `PD5` | `PD6` | 115200、8N1、无流控 | `huart2`，HAL轮询接口，业务待绑定 |
+| USART2 | `PD5` | `PD6` | 921600、8N1、无流控 | `huart2`，PID调参与轮速遥测 |
 | UART4 | `PC10` | — | 9600、8N1、无流控 | `huart4`，只发送语音播放帧，`Speaker_Speak()`调用 |
 | UART5 | `PC12` | `PD2` | 115200、8N1、无流控 | `huart5`，HAL轮询接口，业务待绑定 |
 
-USART2和UART5只完成时钟、GPIO复用和UART外设初始化，没有分配DMA Stream、没有启用UART IRQ，也没有创建接收任务。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。三者都不会抢占USART3的DMA资源，数据也不会进入ROS协议解析器或改变远程安全状态。USART2/UART5连接要求为3.3V TTL、TX/RX交叉、GND共地；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
+USART2和UART5使用独立外设；USART2由调参任务轮询收发，输出轮速遥测并接收PID增益/速度命令，UART5仍是待绑定轮询接口。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。USART2/UART5连接要求为3.3V TTL、TX/RX交叉、GND共地；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
 
 语音帧固定为`AA 07 02 ID_H ID_L SUM8`，总长6字节；`SUM8`为前5字节求和的低8位。当前`Audioname_t`仅允许`ARRIVE_1`～`ARRIVE_12`，非法编号不会发送。
 
@@ -133,10 +135,10 @@ AT8236是单通道H桥，一台电机使用一片芯片。本车左右后轮需�
 
 | MCU引脚 | TIM通道 | 驱动连接 | 逻辑作用 |
 |---|---|---|---|
-| `PA8` | `TIM1_CH1` | 左AT8236 `IN1` | 左轮正向PWM |
-| `PA9` | `TIM1_CH2` | 左AT8236 `IN2` | 左轮反向PWM |
-| `PA10` | `TIM1_CH3` | 右AT8236 `IN1` | 右轮正向PWM |
-| `PA11` | `TIM1_CH4` | 右AT8236 `IN2` | 右轮反向PWM |
+| `PA8` | `TIM1_CH1` | 右(B组)AT8236 `IN1` | 右轮正向PWM |
+| `PA9` | `TIM1_CH2` | 右(B组)AT8236 `IN2` | 右轮反向PWM |
+| `PA10` | `TIM1_CH3` | 左(A组)AT8236 `IN1` | 左轮正向PWM |
+| `PA11` | `TIM1_CH4` | 左(A组)AT8236 `IN2` | 左轮反向PWM |
 
 TIM1由240MHz定时器时钟驱动，`PSC=0`、`ARR=11999`，四路输出频率均为20kHz。四个通道共用一个计数器并启用比较值预装载，左右驱动的新占空比会在定时器更新边界生效。软件千分比`0～1000`映射到`CCR=0～12000`。
 

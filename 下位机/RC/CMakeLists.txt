@@ -51,6 +51,9 @@ file(GLOB_RECURSE CAR_APPLICATION_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Debug/Src/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/Src/*.c"
 )
+# UART2 now exclusively carries ROS frames; retain the ASCII tuner source for reference.
+list(REMOVE_ITEM CAR_APPLICATION_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/App/Src/pid_tune_uart.c")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CAR_APPLICATION_SOURCES}
 )

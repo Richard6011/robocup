@@ -1,6 +1,10 @@
 # 侦查机器人下位机
 
+> 当前工作区恢复正常闭环模式：配置有效时上电直接进入 ARMED，目标速度仍为零；收到速度命令后才允许输出。A组为左轮（PA10/PA11），B组为右轮（PA8/PA9）。
+
 当前版本：`v1.2.22`
+
+最新工作区更新：2026-09-20，UART2 ROS链路、实车控制及电脑键盘/语音测试工具，详见 [更新记录](CHANGELOG.md)。版本字符串沿用v1.2.22，本次更新由Git提交标识。
 
 本项目用于2026年中国机器人大赛 RoboCup 机器人世界杯中国赛“公共安全赛项·侦查机器人”，仓库负责基于 STM32H743VIT6 的运动控制、底层安全、姿态采集和上位机通信。
 
@@ -15,12 +19,12 @@
 |---|---|---|
 | 系统高速时钟 | 已实现 | PH0/PH1连接25MHz HSE，经PLL产生480MHz SYSCLK |
 | FreeRTOS任务与heartbeat | 已实现 | PA1低电平点亮，每500ms翻转 |
-| USART3二进制通信 | 已实现 | PD8 TX、PD9 RX、921600 8N1、DMA循环RX |
-| USART2辅助串口 | 已初始化、业务待绑定 | PD5 TX、PD6 RX、115200 8N1、轮询接口 |
+| USART3备用串口 | 已初始化，未绑定ROS | PD8 TX、PD9 RX |
+| USART2 ROS二进制通信 | 已实现 | Link/COM9，PD5 TX、PD6 RX、921600 8N1、中断收发 |
 | UART4语音模块 | 已实现 | PC10 TX、9600 8N1、单向发送，`Speaker_Speak()` |
 | UART5辅助串口 | 已初始化、业务待绑定 | PC12 TX、PD2 RX、115200 8N1、轮询接口 |
 | 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
-| 远程安全状态机 | 已实现 | K2物理使能、READY/ARMED状态和250ms命令超时停车 |
+| 远程动作状态机 | 已实现 | 上电校准后接受WASD动作、STOP和K2急停 |
 | 双轮PID与AT8236驱动 | 已绑定 | 两片单通道AT8236；TIM1四路20kHz PWM，PA8～PA11 |
 | 编码器与融合里程计 | 已绑定 | TIM2：PA15/PB3；TIM3：PC6/PC7；机械参数仍待标定 |
 | ICM42688及姿态估算 | 已绑定 | SPI1：PA5/PA6/PA7，CS=PA4，INT1=PE10 |
@@ -31,7 +35,7 @@
 
 电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
-远程控制状态为`DISABLED`、`READY`、`ARMED`和`FAULT`四态。上电默认`DISABLED`；K2短按一次进入`READY`；上位机在`READY`状态发送`ARM_REQUEST`后直接进入`ARMED`；ARMED状态下K2短按或串口`DISARM`回到`READY`。
+远程控制状态为`DISABLED`、`READY`、`ARMED`和`FAULT`四态。配置有效时正常上电默认`ARMED`，目标速度为零；`ARM_REQUEST`在此状态幂等成功。ARMED状态下K2短按或串口`DISARM`回到`READY`。K2不再承担上电解锁。
 
 ## UART协议速览
 
@@ -52,7 +56,7 @@
 - `IMU_DEBUG` Payload为21字节，`status_flags`为8位位图。
 - `SYSTEM_STATUS` Payload为7字节，`fault_code`为8位，通信错误使用汇总计数。
 - 是否允许ARM只看`ARM_REQUEST`返回的ACK；`ACK_OK`表示成功，`ACK_DENIED_CONFIG`表示配置无效。
-- K2物理使能、READY/ARMED状态和250ms命令看门狗提供运行安全保护。
+- READY/ARMED状态、K2运行中急停和显式故障处理提供运行保护。
 
 HELLO请求固定为：
 
@@ -83,7 +87,7 @@ ROS约定：X向前、Y向左、Z向上；正`angular.z`表示左转；长度、
 
 ```text
 Core/        CubeMX/HAL初始化、中断和FreeRTOS入口
-BSP/         板级GPIO、USART3 DMA、时间和外设后端
+BSP/         板级GPIO、USART2 ROS中断收发、时间和外设后端
 Drivers/     AT8236、Motor、Encoder、ICM42688、SSD1306、Speaker
 Components/  PID、协议、按键、IMU估算、里程计和循迹算法
 App/         远程状态机、协议消息、任务和故障管理
@@ -91,7 +95,7 @@ Config/      周期、限值、底盘参数和硬件绑定开关
 Tests/       便携算法测试和协议黄金向量生成器
 ```
 
-CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。USART DMA缓冲位于链接脚本的`.dma_buffer`段，即`0x30000000`起始的D2 SRAM non-cacheable区域。
+CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。ROS链路使用USART2中断收发及静态环形缓冲；USART3保留初始化，不再启动ROS DMA。
 
 ## FreeRTOS任务
 
@@ -100,7 +104,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | `FaultTask` | High | 事件 | 锁存故障并立即关闭电机 |
 | `ControlTask` | AboveNormal | 10ms | 编码器、里程计、PID和PWM |
 | `CommRxTask` | Normal | UART DMA通知 | 解帧、CRC和命令分发 |
-| `SupervisorTask` | Normal | 10ms | 状态管理、按键和命令看门狗 |
+| `SupervisorTask` | Normal | 10ms | 状态管理和按键 |
 | `ImuTask` | Normal | 5ms | ICM42688读取、校准和姿态估算 |
 | `KeyTask` | BelowNormal | 10ms | K1/K2消抖及物理停止 |
 | `DisplayTask` | BelowNormal | 100ms | OLED状态刷新 |
@@ -113,11 +117,11 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 |---|---|---|
 | PA1 | LED0 | 低电平有效，上电先输出高 |
 | PE3 | K1 | 上拉输入，按下为低，本版不触发运动 |
-| PC5 | K2 | 上拉输入，物理使能/立即停止/故障恢复 |
-| PD8 | USART3_TX | 临时上位机控制串口 |
-| PD9 | USART3_RX | 临时上位机控制串口 |
-| PD5 | USART2_TX | 辅助串口1发送，115200 8N1，业务待绑定 |
-| PD6 | USART2_RX | 辅助串口1接收，115200 8N1，业务待绑定 |
+| PC5 | K2 | 上拉输入，运行中立即停止/故障恢复 |
+| PD8 | USART3_TX | 备用串口，未绑定ROS |
+| PD9 | USART3_RX | 备用串口，未绑定ROS |
+| PD5 | USART2_TX | ROS遥测发送，经现有Link，921600 8N1 |
+| PD6 | USART2_RX | ROS命令接收，经现有Link，921600 8N1 |
 | PC10 | UART4_TX | 语音模块发送，9600 8N1，只发不收 |
 | PC12 | UART5_TX | 辅助串口2发送，115200 8N1，业务待绑定 |
 | PD2 | UART5_RX | 辅助串口2接收，115200 8N1，业务待绑定 |
@@ -131,16 +135,16 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PA5 | SPI1_SCK | Mode 0时钟输出 |
 | PA6 | SPI1_MISO | 连接ICM42688 SDO |
 | PA7 | SPI1_MOSI | 连接ICM42688 SDI |
-| PA8 | TIM1_CH1 | 左侧AT8236 IN1，20kHz PWM |
-| PA9 | TIM1_CH2 | 左侧AT8236 IN2，20kHz PWM |
-| PA10 | TIM1_CH3 | 右侧AT8236 IN1，20kHz PWM |
-| PA11 | TIM1_CH4 | 右侧AT8236 IN2，20kHz PWM |
+| PA8 | TIM1_CH1 | 右侧(B组)AT8236 IN1，20kHz PWM |
+| PA9 | TIM1_CH2 | 右侧(B组)AT8236 IN2，20kHz PWM |
+| PA10 | TIM1_CH3 | 左侧(A组)AT8236 IN1，20kHz PWM |
+| PA11 | TIM1_CH4 | 左侧(A组)AT8236 IN2，20kHz PWM |
 | PA15 | TIM2_CH1 | 左编码器A相，硬件x4计数 |
 | PB3 | TIM2_CH2 | 左编码器B相，硬件x4计数 |
 | PC6 | TIM3_CH1 | 右编码器A相，硬件x4计数 |
 | PC7 | TIM3_CH2 | 右编码器B相，硬件x4计数 |
 
-四路串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART3专用于ROS二进制协议；USART2和UART5仍为115200 8N1双向轮询辅助串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
+四路串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART2专用于ROS二进制协议，921600 8N1；USART3备用，UART5为115200 8N1辅助串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
 
 ### UART4语音模块
 
@@ -161,7 +165,7 @@ SSD1306 的 SCL/SDA 必须各自通过约 2.2～4.7kΩ 电阻上拉到 3.3V；MC
 ## 安全状态机
 
 ```text
-BOOT -> DISABLED --K2短按--> READY --ARM_REQUEST--> ARMED
+BOOT -> ARMED --DISARM/K2--> READY
    ^                              ^                  |
    |                              |                  | K2短按/DISARM
    |                              +------------------+
@@ -169,13 +173,12 @@ BOOT -> DISABLED --K2短按--> READY --ARM_REQUEST--> ARMED
    +----------------------FAULT <---超时/故障----------+
 ```
 
-1. 上电后状态为`DISABLED`，电机关闭。
-2. 操作者短按K2进入`READY`。
-3. 上位机发送`HELLO_REQ`并取得`boot_id`。
-4. 上位机在`READY`状态发送包含该`boot_id`的`ARM_REQUEST`，成功后进入`ARMED`。
+1. 配置有效时上电后状态为`ARMED`，目标速度为零，电机不会自动转动。
+2. 上位机发送`HELLO_REQ`并取得`boot_id`。
+3. 上位机发送包含该`boot_id`的`ARM_REQUEST`；上电已`ARMED`时该请求幂等成功，`READY`时重新进入`ARMED`。
 5. 上位机以50Hz发送仅包含速度的`CMD_VEL`，即使目标速度为零也必须重发。
-6. 250ms没有有效命令时立即关闭电机并锁存`FAULT_COMM_TIMEOUT`。
-7. ARMED时按下K2会立即停止并回到`READY`；故障源消失后长按K2 1.2秒清故障，之后必须重新K2使能和ARM。
+6. 接收到合法`CMD_VEL`后持续使用最新目标速度；不会因命令间隔自动触发通信超时故障。
+7. ARMED时按下K2会立即停止并回到`READY`；故障源消失后长按K2 1.2秒清故障，恢复到`READY`后只需重新ARM。
 
 ## 编译
 
@@ -198,6 +201,28 @@ cmake --build build/Debug-ros
 ```
 
 构建成功后生成`h743_car.elf`、`.hex`和`.bin`。
+
+## 电脑键盘控制（复用蓝牙链路）
+
+仓库内的 `Tools/ros_keyboard_control.py` 是一个轻量键盘上位机，使用与 ROS 上位机相同的二进制协议，经现有 COM9 → Link → USART2（PD5/PD6）连接小车。必须烧录 UART2 ROS 版本固件；原 ASCII 调参任务已停用，源码保留。它会自动完成 `HELLO_REQ`、`ARM_REQUEST`，并显示 ACK、里程计、IMU 和系统状态。
+
+```powershell
+python Tools/ros_keyboard_control.py
+```
+
+窗口中的“Link串口 / UART2”默认选择 `COM9`，复用原先实车调参链路。`COM3` 对应其他蓝牙设备，`COM4` 是本机蓝牙监听口，均不是这条小车链路。若 Link 的端口号变化，在窗口选择或运行：
+
+```powershell
+python Tools/ros_keyboard_control.py --port COMx
+```
+
+按键为：`W/S` 按住前进/后退、松开停车；`A/D` 左/右转 90°；空格停车；`R` 重连并 ARM；`Esc/Q` 停车、DISARM 并退出。程序退出时也会显式发送 STOP 和 DISARM；失去窗口焦点时发送 STOP。注意：蓝牙断线或进程崩溃时不能保证停车，下位机没有通信超时停车，现场须能断开电机电源。
+
+协议封包自检：
+
+```powershell
+python Tools/ros_keyboard_control.py --self-test
+```
 
 ## 便携测试
 

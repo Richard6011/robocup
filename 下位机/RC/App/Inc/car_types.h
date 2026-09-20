@@ -7,8 +7,8 @@
 #include <stdint.h>
 
 typedef enum {
-  REMOTE_DISABLED = 0, /* 上电/故障恢复后的安全状态，电机禁止输出。 */
-  REMOTE_READY,        /* K2 已物理使能，等待上位机 ARM。 */
+  REMOTE_DISABLED = 0, /* 保留的禁用状态；有效配置正常上电直接进入 ARMED。 */
+  REMOTE_READY,        /* 配置无效或主动停车后的待命状态。 */
   REMOTE_ARMED,        /* 接受 CMD_VEL 并允许进入速度控制环。 */
   REMOTE_FAULT         /* 锁存故障，必须按规定流程人工恢复。 */
 } RemoteControlState;

@@ -124,6 +124,7 @@ static void test_ssd1306_driver(void) {
   assert(s_oled_writes == 17U);
   SSD1306_SetPixel(0U, 0U, true);
   SSD1306_DrawBar(0U, 8U, 32U, 4U, 1U, 2U);
+  SSD1306_DrawString(0U, 16U, "L +12.34 M/S");
   assert(SSD1306_Update());
   assert(SSD1306_SetContrast(0x80U));
   assert(SSD1306_SetDisplayOn(false));

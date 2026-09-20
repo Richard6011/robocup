@@ -175,7 +175,7 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim)
 
   __HAL_RCC_GPIOA_CLK_ENABLE();
   /*
-   * 四个PWM输出均带下拉：PA8/PA9为左桥IN1/IN2，PA10/PA11为右桥。
+   * 四个PWM输出均带下拉：PA10/PA11为左桥(A组)，PA8/PA9为右桥(B组)。
    * 定时器停止或复用切换期间，下拉可帮助AT8236保持滑行/休眠状态。
    */
   GPIO_InitStruct.Pin = GPIO_PIN_8 | GPIO_PIN_9 |
@@ -214,13 +214,15 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_USART2_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
-    /* 辅助串口1：PD5=USART2_TX、PD6=USART2_RX，不使用DMA和中断。 */
+    /* 调参串口：PD5=USART2_TX、PD6=USART2_RX，中断缓冲接收。 */
     GPIO_InitStruct.Pin = GPIO_PIN_5 | GPIO_PIN_6;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
     GPIO_InitStruct.Alternate = GPIO_AF7_USART2;
     HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+    HAL_NVIC_SetPriority(USART2_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(USART2_IRQn);
     return;
   }
 
@@ -262,11 +264,16 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
   __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_DMA1_CLK_ENABLE();
 
-  GPIO_InitStruct.Pin = GPIO_PIN_8 | GPIO_PIN_9;
+  GPIO_InitStruct.Pin = GPIO_PIN_8;
   GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
   GPIO_InitStruct.Alternate = GPIO_AF7_USART3;
+  HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+
+  /* 未接上位机时让RX保持UART空闲高电平，避免悬空噪声触发错误。 */
+  GPIO_InitStruct.Pin = GPIO_PIN_9;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
   hdma_usart3_rx.Instance = DMA1_Stream0;
@@ -306,6 +313,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
 void HAL_UART_MspDeInit(UART_HandleTypeDef *huart) {
   if (huart->Instance == USART2) {
     __HAL_RCC_USART2_CLK_DISABLE();
+    HAL_NVIC_DisableIRQ(USART2_IRQn);
     HAL_GPIO_DeInit(GPIOD, GPIO_PIN_5 | GPIO_PIN_6);
     return;
   }

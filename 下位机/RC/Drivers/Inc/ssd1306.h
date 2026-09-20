@@ -28,6 +28,9 @@ void SSD1306_SetPixel(uint8_t x, uint8_t y, bool on);
 /* 在显存中绘制水平条形图，value 会被限制到 maximum。 */
 void SSD1306_DrawBar(uint8_t x, uint8_t y, uint8_t width, uint8_t height,
                      uint16_t value, uint16_t maximum);
+/* 使用内置 5x7 字模绘制固定调试字符，不立即触发 I2C 刷新。 */
+void SSD1306_DrawChar(uint8_t x, uint8_t y, char character);
+void SSD1306_DrawString(uint8_t x, uint8_t y, const char *text);
 /* 将 1024 字节显存按 8 个 page 写入 OLED。 */
 bool SSD1306_Update(void);
 /* 运行时调整亮度，contrast 范围为 0～255。 */

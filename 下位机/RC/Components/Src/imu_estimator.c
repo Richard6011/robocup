@@ -8,7 +8,6 @@
 
 #define GRAVITY_MPS2 9.80665F
 #define ATTITUDE_GYRO_WEIGHT 0.98F
-#define MIN_CALIBRATION_SAMPLES 200U
 
 /* 采用“陀螺仪短期稳定 + 加速度计长期校正”的互补滤波。 */
 
@@ -65,7 +64,7 @@ static bool finish_calibration(void) {
   float count = (float)s_estimator.calibration_count;
   float accel_mean[3];
   float accel_norm;
-  if (s_estimator.calibration_count < MIN_CALIBRATION_SAMPLES) return false;
+  if (s_estimator.calibration_count < CAR_IMU_CALIBRATION_MIN_SAMPLES) return false;
   for (axis = 0U; axis < 3U; ++axis) {
     float gyro_mean = s_estimator.gyro_sum[axis] / count;
     accel_mean[axis] = s_estimator.accel_sum[axis] / count;

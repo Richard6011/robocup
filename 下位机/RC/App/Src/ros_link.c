@@ -84,7 +84,7 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
   }
   switch (frame->message_type) {
     case UART_MSG_ARM_REQUEST:
-      /* ARM 仍需要上位机先按 K2 进入 READY，串口不能绕过物理使能。 */
+      /* ARM 在上电 ARMED 时保持幂等，READY 时完成重新使能。 */
       if (!s_peer_compatible) result = UART_ACK_VERSION_MISMATCH;
       else if (frame->payload_length != 4U) result = UART_ACK_BAD_PAYLOAD;
       else result = CarApp_RequestArm(UartProtocol_ReadU32(frame->payload), received_us);
@@ -96,6 +96,21 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       else { CarApp_Disarm(received_us); result = UART_ACK_OK; }
       enqueue_ack(frame, result);
       break;
+    case UART_MSG_MOTION_ACTION: {
+      MotionActionCommand command;
+      if (frame->payload_length != 8U) {
+        enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
+        break;
+      }
+      command.action = frame->payload[0];
+      command.quarter_turns = frame->payload[1];
+      command.speed_mmps = (uint16_t)frame->payload[2] |
+                           ((uint16_t)frame->payload[3] << 8U);
+      command.distance_mm = UartProtocol_ReadU32(&frame->payload[4]);
+      result = CarApp_AcceptMotion(&command);
+      enqueue_ack(frame, result);
+      break;
+    }
     case UART_MSG_CMD_VEL: {
       RemoteVelocityCommand command;
       /* 速度帧只包含两个 float；非法长度和非有限值禁止进入控制环。 */

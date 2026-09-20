@@ -62,7 +62,7 @@ CRC 计算范围是 `01 01 01`。
 
 #### 作用
 
-请求 MCU 从 `REMOTE_READY` 进入 `REMOTE_ARMED`。4 字节参数是最近一次 `HELLO_INFO` 返回的 `boot_id`，用来避免 MCU 重启后误用旧会话；它不是密码学认证。
+请求 MCU 进入 `REMOTE_ARMED`。4 字节参数是最近一次 `HELLO_INFO` 返回的 `boot_id`，用来避免 MCU 重启后误用旧会话；配置有效且已上电 ARMED 时该请求幂等成功。
 
 #### Payload
 
@@ -73,7 +73,7 @@ CRC 计算范围是 `01 01 01`。
 #### 接受条件
 
 - 已经成功完成协议兼容的 HELLO。
-- 操作者已短按 K2，使状态为 `REMOTE_READY`。
+- MCU 已完成兼容 HELLO；配置有效时正常上电即为 `REMOTE_ARMED`，不需要 K2 解锁。
 - 当前没有锁存故障。
 - 电机、编码器后端已绑定，轮径、轮距、PPR、减速比等配置有效。
 - Payload 长度严格为 4，boot_id 完全匹配。
@@ -135,13 +135,26 @@ right_target = linear_x + angular_z * wheel_base / 2
 - NaN/Inf 或非法格式返回 `ACK_BAD_PAYLOAD`，并锁存 `FAULT_INVALID_COMMAND`。
 - 合法高速 CMD 不返回 ACK，只有错误帧才返回 ACK，避免 50 Hz 双向流量膨胀。
 
-#### 看门狗和黄金帧
+#### 命令和黄金帧
 
-推荐每 20 ms（50 Hz）发送一次。只有成功接受的帧刷新看门狗；连续 250 ms 没有成功帧会立即执行安全停止并锁存 `FAULT_COMM_TIMEOUT`。零速度黄金帧为：
+推荐每 20 ms（50 Hz）发送一次以保持控制更新。成功接受的帧会更新最新目标速度；当前不会因命令间隔自动停止。零速度黄金帧为：
 
 ```text
 55 AA 12 08 00 00 00 00 00 00 00 00 83
 ```
+
+### 3.5 `MOTION_ACTION`（`0x13`）
+
+ROS 主接口使用离散动作，Payload 固定 8 字节：
+
+| 偏移 | 长度 | 字段 |
+|---:|---:|---|
+| 0 | 1 | `action`：`0 STOP`、`1 FORWARD`、`2 BACKWARD`、`3 TURN_LEFT`、`4 TURN_RIGHT` |
+| 1 | 1 | `quarter_turns`：转弯次数 N |
+| 2 | 2 | `speed_mmps`：速度绝对值，0 使用 150 mm/s |
+| 4 | 4 | `distance_mm`：前进/后退距离，0 表示直到 STOP |
+
+每条动作返回 `ACK`。前进和后退保持启动时的陀螺仪航向；转弯目标为启动航向加减 N×90°，到达目标后自动停车。动作执行前必须完成上电静止校准。
 
 ## 4. MCU 发送给主机
 
@@ -247,7 +260,7 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 主机                                MCU
  |--- HELLO_REQ(protocol_id=1) ------->|
  |<-- HELLO_INFO(7 bytes) -------------|
- |                                     | 操作者短按 K2
+ |                                     | 上电进入 ARMED
  |<-- SYSTEM_STATUS(READY) ------------|
  |--- ARM_REQUEST(boot_id) ------------>|
  |<-- ACK(ARM_REQUEST, ACK_OK) ---------|
@@ -260,17 +273,9 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 
 主机可以先发送零速度 `CMD_VEL(0,0)`，再发送空 Payload 的 `DISARM`。收到 `ACK_OK` 后 MCU 位于 `READY`，电机目标和 PID 积分均已清零。
 
-### 5.3 命令超时
+### 5.3 命令保持
 
-```text
-最后一帧有效 CMD_VEL
-        -> 250 ms 无新有效帧
-        -> Motor_StopSafe()
-        -> 远程状态 REMOTE_FAULT
-        -> SYSTEM_STATUS 携带 FAULT_COMM_TIMEOUT
-```
-
-故障源消失后，操作者长按 K2 至少 1.2 s，状态回到 `DISABLED`；再短按 K2 进入 `READY`，上位机重新 ARM。UART 中没有清故障请求帧。
+成功接受的 `CMD_VEL` 会保留为当前目标，直到下一条合法速度命令、`DISARM`、K2 短按或显式故障处理改变它。
 
 ## 6. MCU 发送调度
 
@@ -307,3 +312,49 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 | `/imu/data` | `IMU_STATE` | 使用相对 yaw；无绝对航向 |
 | `/joint_states` | — | 本版本 ODOM 不含轮计数，暂不直接提供轮关节状态 |
 | `/diagnostics` | `SYSTEM_STATUS` | 周期状态、统计和故障码 |
+
+## 9. 原 UART2 内环调试（历史参考，当前固件已停用）
+
+当前 UART2（PD5/PD6，Link / COM9）已改为承载上述 ROS 二进制协议。以下 ASCII 调参源码保留但不参与当前构建，不能再向 UART2 发送这些 ASCII 命令。
+
+PD5 TX / PD6 RX，921600 baud、8N1，ASCII 命令以换行结束。
+UART2 使用中断接收和 256 字节环形缓冲，避免发送遥测时漏收控制命令。
+接收硬件错误或缓冲溢出会停止运动、丢弃不完整命令并报告 `ERR,RX`；
+这属于显式通信错误处理，不是通信超时看门狗。
+`C v w` 直接给速度内环目标并停止角度外环；v 为 mm/s，w 为 mrad/s。
+例如 `C 120 0` 两轮同向 120 mm/s，`C -120 0` 后退。
+左右差速定义为 `左速度 - 右速度 = -w × 轮距`；轮距为 0.110 m。
+`M` 动作会重新启用角度外环；内环调参期间不要同时发送 ROS 动作。
+对外的离散方向动作默认速度固定为 150 mm/s；距离参数仍可指定，角度动作每个单位为90°。
+
+| 命令 | 用途 |
+|---|---|
+| `P kp ki kd` | 总速度（左右平均）PID，非负整数增益 |
+| `D kp ki kd` | 左右速度差 PID，非负整数增益 |
+| `O kp ki kd` | 角度 PID，输入值除以 1000 |
+| `F base slope` | 静摩擦前馈和速度前馈，PWM 千分比及千分比/(m/s) |
+| `M 0 0 0 0` | 立即清零目标、PWM 和 PID 积分，不解除使能 |
+| `Q` | 立即查询遥测 |
+
+参数只修改 RAM，重新上电恢复固件默认值。合法速度命令持续保持，不会因断开蓝牙自动停车。
+实车必须有人在旁能切断电机电源；测试脚本结束时发送 STOP 并检查回读。
+
+遥测 `PID2` 约每 20 ms 尝试发送一次，蓝牙、任务调度可能造成间隔变长；以 MCU tick 为准：
+
+```text
+PID2,tick,left_target,right_target,left_measured,right_measured,left_pwm,right_pwm,
+speed_target,speed_measured,speed_pid_output,diff_target,diff_measured,diff_pid_output,
+angle_active,heading_target,yaw,heading_error,angular_output,gyro_z,imu_flags,state,fault
+```
+
+实际为一行。速度单位 mm/s，角度 mrad，角速度 mrad/s，PWM 为有符号千分比。
+`tick` 为 1 ms RTOS tick。`speed_target` / `diff_target` 是斜坡处理后实际送入 PID 的目标，
+左右目标字段则为请求目标。两组 PID 输出尚未叠加前馈，最终输出见左右 PWM。
+旁路时 `angle_active=0`，角度目标/误差/输出清零，但 yaw 和 gyro_z 仍报告实时 IMU 数据。
+IMU 标志 5 表示数据有效且零偏校准完成；误差可由目标减反馈计算。
+
+已确认的极性：A 组为左轮（PA10/PA11），B 组为右轮（PA8/PA9）；
+右轮在 BSP 层交换 IN1/IN2，编码器左方向 +1、右方向 -1，不可重复反向。
+
+`Tests/pid_tune_run.py` 可执行有界正反向采样，保存 stdout 可保留原始遥测。
+它不改变板端通信超时逻辑；脚本异常会尝试发 STOP，链路断开时仍需人工断电。

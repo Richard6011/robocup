@@ -8,17 +8,17 @@
 
 | 项目 | 配置 |
 |---|---|
-| STM32 外设 | USART3 |
-| STM32 TX | PD8，连接上位机 RX |
-| STM32 RX | PD9，连接上位机 TX |
+| STM32 外设 | USART2（复用Link / COM9） |
+| STM32 TX | PD5，连接Link RX |
+| STM32 RX | PD6，连接Link TX |
 | 波特率 | 921600 baud |
 | 格式 | 8 数据位、无校验、1 停止位（8N1） |
 | 流控 | 无硬件流控 |
 | 电平 | 3.3 V TTL |
 
-两端必须共地。不得把 RS-232 电平直接接入 MCU，也不得让 5 V TTL TX 直接驱动 PD9。使用 USB-UART 转换器时，应选择 3.3 V 逻辑电平并确认转换器 TX/RX 交叉连接。
+两端必须共地。不得把 RS-232 电平直接接入 MCU，也不得让 5 V TTL TX 直接驱动 PD6。使用 USB-UART 转换器时，应选择 3.3 V 逻辑电平并确认转换器 TX/RX 交叉连接。
 
-工程另外初始化了USART2（PD5/PD6）和UART5（PC12/PD2）作为通用辅助串口；UART4已专用于语音模块（PC10 TX，9600 8N1，只发不收）。它们当前都不承载本协议。本协议、远程ARM、速度命令和安全通信看门狗仍只绑定USART3，辅助串口和语音帧不会进入车辆控制状态机。
+本协议现绑定 USART2（PD5/PD6），复用原调参使用的 Link / COM9，波特率仍为921600。原UART2 ASCII调参任务已停用，避免混合数据流；USART3（PD8/PD9）仅保留初始化。UART5备用，UART4仍为语音模块专用。协议帧格式、命令ID和Payload未变。
 
 ## 2. 帧格式
 
@@ -91,7 +91,8 @@ DMA 可以一次交付半帧、多帧或任意字节段，解析器必须跨 DMA
 | `0x01` | `HELLO_REQ` | 主机→MCU | 1 | 建链 |
 | `0x10` | `ARM_REQUEST` | 主机→MCU | 4 | 请求进入 ARMED |
 | `0x11` | `DISARM` | 主机→MCU | 0 | 主动停车 |
-| `0x12` | `CMD_VEL` | 主机→MCU | 8 | 50 Hz |
+| `0x12` | `CMD_VEL` | 主机→MCU | 8 | 旧版兼容 |
+| `0x13` | `MOTION_ACTION` | 主机→MCU | 8 | WASD动作、停止 |
 | `0x80` | `ACK` | MCU→主机 | 2 | 管理命令响应；错误 CMD |
 | `0x81` | `HELLO_INFO` | MCU→主机 | 7 | HELLO 响应 |
 | `0x90` | `ODOM_STATE` | MCU→主机 | 21 | 50 Hz |
@@ -99,7 +100,7 @@ DMA 可以一次交付半帧、多帧或任意字节段，解析器必须跨 DMA
 | `0x92` | `IMU_DEBUG` | MCU→主机 | 21 | 20 Hz，可丢弃 |
 | `0x93` | `SYSTEM_STATUS` | MCU→主机 | 7 | 10 Hz |
 
-当前消息集合以本表为准。故障码和故障状态通过 `SYSTEM_STATUS` 周期上报；实体 K2 负责故障恢复确认。
+当前消息集合以本表为准。离散动作是 ROS 主控制接口；`CMD_VEL` 仅保留给旧版调试。故障码和故障状态通过 `SYSTEM_STATUS` 周期上报。
 
 ## 6. 主机发送消息
 
@@ -119,7 +120,7 @@ Payload：
 |---:|---:|---|---|
 | 0 | 4 | `uint32` | 最近 `HELLO_INFO` 中的 `boot_id` |
 
-只有完成兼容 HELLO、K2 已短按进入 `READY`、没有故障、硬件及机械配置有效时才进入 `ARMED`。上位机必须以 `ARM_REQUEST` 返回的 ACK 结果判断是否成功：`ACK_OK` 表示允许 ARM，`ACK_DENIED_CONFIG` 表示配置不允许，`ACK_DENIED_STATE` 表示状态或会话条件不允许。ARM 不会让电机自动转动，但随后必须立即以 50 Hz 发送 `CMD_VEL`（包括零速度）。
+完成兼容 HELLO、没有故障且硬件及机械配置有效时允许 `ARMED`。正常上电直接进入 `ARMED`，不再需要 K2 解锁；上电已 `ARMED` 时 `ARM_REQUEST` 幂等返回 `ACK_OK`，`READY` 时则重新进入 `ARMED`。上位机必须以 `ARM_REQUEST` 返回的 ACK 结果判断配置和会话是否有效。ARM 不会让电机自动转动，但随后必须立即以 50 Hz 发送 `CMD_VEL`（包括零速度）。
 
 ### 6.3 `DISARM`（`0x11`）
 
@@ -134,7 +135,18 @@ Payload 必须为空。MCU 清零目标速度、清 PID 积分、调用 `Motor_S
 
 `linear.x` 正值向前，`angular.z` 正值左转。完整零速度黄金帧：`55 AA 12 08 00 00 00 00 00 00 00 00 83`。
 
-Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环；有效但超范围的速度按相同比例缩放以保持曲率。合法高速命令不逐帧 ACK，仅错误时返回 `ACK`。250 ms 未收到成功命令时立即安全停车并锁存 `FAULT_COMM_TIMEOUT`。
+Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环；有效但超范围的速度按相同比例缩放以保持曲率。合法高速命令不逐帧 ACK，仅错误时返回 `ACK`。成功接受的命令会更新最新目标速度，命令间隔不会自动触发通信超时故障。
+
+### 6.5 `MOTION_ACTION`（`0x13`）
+
+| 偏移 | 长度 | 类型 | 字段 | 说明 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `action` | `0 STOP`、`1 FORWARD`、`2 BACKWARD`、`3 TURN_LEFT`、`4 TURN_RIGHT` |
+| 1 | 1 | `uint8` | `quarter_turns` | 转弯次数 N；目标角度为 N×90° |
+| 2 | 2 | `uint16` | `speed_mmps` | 速度绝对值；0 使用默认 150 mm/s |
+| 4 | 4 | `uint32` | `distance_mm` | 前进/后退距离；0 表示持续到 STOP |
+
+动作命令成功接受后立即返回 ACK。前进和后退以启动瞬间的陀螺仪航向为目标，左/右转以启动航向加/减 N×90° 为目标；速度内环和差速环在 10 ms 控制周期运行，角度外环使用陀螺仪航向修正。
 
 ## 7. MCU 发送消息
 
@@ -224,7 +236,7 @@ Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环�
 主机                         MCU
  |--- HELLO_REQ(1) ----------->|
  |<-- HELLO_INFO(7) ------------|
- |     操作者短按 K2：DISABLED -> READY
+ |     上电进入 ARMED
  |--- ARM_REQUEST(boot_id) ---->|
  |<-- ACK(ARM_REQUEST, OK) ------|
  |--- CMD_VEL(v,w) ------------>| 20 ms 一帧
@@ -233,7 +245,7 @@ Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环�
  |<-- SYSTEM_STATUS ------------| 100 ms 一帧
 ```
 
-ARMED 状态下 K2 按下或收到 `DISARM` 立即执行安全停止；故障源消失后必须由实体 K2 长按确认，再重新短按 K2 和 ARM。任何 250 ms 有效命令空窗、UART DMA 溢出、非法命令或电机/编码器安全故障都会停止电机；故障持续情况通过 `SYSTEM_STATUS` 观察。
+ARMED 状态下 K2 按下或收到 `DISARM` 立即执行安全停止；故障源消失后仍由实体 K2 长按确认，但恢复后直接回到 READY，只需重新 ARM。任何 250 ms 有效命令空窗、UART DMA 溢出、非法命令或电机/编码器安全故障都会停止电机；故障持续情况通过 `SYSTEM_STATUS` 观察。
 
 ## 10. 错误处理与测试向量
 
@@ -264,6 +276,6 @@ ARMED 状态下 K2 按下或收到 `DISARM` 立即执行安全停止；故障源
 | 帧结构、消息 ID、CRC8 接口 | `Components/Inc/uart_protocol.h` |
 | CRC8、编码器和接收状态机 | `Components/Src/uart_protocol.c` |
 | HELLO、ARM、CMD 和遥测组包 | `App/Src/ros_link.c` |
-| USART3 DMA 环形接收和 DMA 发送 | `BSP/Src/ros_uart_bsp.c` |
+| USART2 中断环形接收和异步中断发送 | `BSP/Src/ros_uart_bsp.c` |
 | 任务发送调度和故障状态 | `App/Src/app_tasks.c`、`App/Src/car_app.c` |
 | 协议单元测试 | `Tests/test_algorithms.c`、`Tests/protocol_vectors.c` |

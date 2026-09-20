@@ -8,46 +8,46 @@ static uint8_t s_page_packet[1U + SSD1306_WIDTH];
 static bool s_ready;
 static uint32_t s_communication_errors;
 
-static bool bus_write(const uint8_t *data, size_t length, uint32_t timeout_ms) {
-  if ((s_bus == 0) || (s_bus->write == 0) ||
-      !s_bus->write(s_bus->address, data, length, timeout_ms)) {
-    ++s_communication_errors;
-    return false;
-  }
-  return true;
-}
+typedef struct {
+  uint8_t character;
+  uint8_t columns[5];
+} Ssd1306Glyph;
 
-static bool write_commands(const uint8_t *commands, size_t count) {
-  uint8_t packet[33];
-  if ((commands == 0) || (count == 0U) || (count > (sizeof(packet) - 1U))) {
-    return false;
-  }
-  /* 0x00 后的全部字节均作为命令，一次事务可发送完整初始化序列。 */
-  packet[0] = 0x00U;
-  memcpy(&packet[1], commands, count);
-  return bus_write(packet, count + 1U, 20U);
-}
+static const Ssd1306Glyph s_font5x7[] = {
+    {' ', {0x00U, 0x00U, 0x00U, 0x00U, 0x00U}},
+    {'+', {0x08U, 0x08U, 0x3EU, 0x08U, 0x08U}},
+    {'-', {0x08U, 0x08U, 0x08U, 0x08U, 0x08U}},
+    {'.', {0x00U, 0x60U, 0x60U, 0x00U, 0x00U}},
+    {'/', {0x20U, 0x10U, 0x08U, 0x04U, 0x02U}},
+    {'0', {0x3EU, 0x51U, 0x49U, 0x45U, 0x3EU}},
+    {'1', {0x00U, 0x42U, 0x7FU, 0x40U, 0x00U}},
+    {'2', {0x42U, 0x61U, 0x51U, 0x49U, 0x46U}},
+    {'3', {0x21U, 0x41U, 0x45U, 0x4BU, 0x31U}},
+    {'4', {0x18U, 0x14U, 0x12U, 0x7FU, 0x10U}},
+    {'5', {0x27U, 0x45U, 0x45U, 0x45U, 0x39U}},
+    {'6', {0x3CU, 0x4AU, 0x49U, 0x49U, 0x30U}},
+    {'7', {0x01U, 0x71U, 0x09U, 0x05U, 0x03U}},
+    {'8', {0x36U, 0x49U, 0x49U, 0x49U, 0x36U}},
+    {'9', {0x06U, 0x49U, 0x49U, 0x29U, 0x1EU}},
+    {'?', {0x02U, 0x01U, 0x51U, 0x09U, 0x06U}},
+    {'A', {0x7EU, 0x11U, 0x11U, 0x11U, 0x7EU}},
+    {'D', {0x7FU, 0x41U, 0x41U, 0x22U, 0x1CU}},
+    {'G', {0x3EU, 0x41U, 0x49U, 0x49U, 0x7AU}},
+    {'L', {0x7FU, 0x40U, 0x40U, 0x40U, 0x40U}},
+    {'M', {0x7FU, 0x02U, 0x0CU, 0x02U, 0x7FU}},
+    {'R', {0x7FU, 0x09U, 0x19U, 0x29U, 0x46U}},
+    {'S', {0x46U, 0x49U, 0x49U, 0x49U, 0x31U}},
+    {'W', {0x7FU, 0x20U, 0x18U, 0x20U, 0x7FU}},
+    {'X', {0x63U, 0x14U, 0x08U, 0x14U, 0x63U}},
+    {'Y', {0x03U, 0x04U, 0x78U, 0x04U, 0x03U}},
+    {'Z', {0x61U, 0x51U, 0x49U, 0x45U, 0x43U}},
+};
 
-static bool command(uint8_t value) {
-  return write_commands(&value, 1U);
-}
-
-static bool update_framebuffer(void) {
-  uint8_t page;
-  s_page_packet[0] = 0x40U;
-  for (page = 0U; page < (SSD1306_HEIGHT / 8U); ++page) {
-    uint8_t page_commands[3] = {(uint8_t)(0xB0U + page), 0x00U, 0x10U};
-    if (!write_commands(page_commands, sizeof(page_commands))) {
-      return false;
-    }
-    memcpy(&s_page_packet[1],
-           &s_framebuffer[(uint16_t)page * SSD1306_WIDTH], SSD1306_WIDTH);
-    if (!bus_write(s_page_packet, sizeof(s_page_packet), 20U)) {
-      return false;
-    }
-  }
-  return true;
-}
+static bool bus_write(const uint8_t *data, size_t length, uint32_t timeout_ms);
+static bool write_commands(const uint8_t *commands, size_t count);
+static bool command(uint8_t value);
+static bool update_framebuffer(void);
+static const uint8_t *find_glyph(uint8_t character);
 
 bool SSD1306_Init(const Ssd1306Bus *bus) {
   static const uint8_t init_commands[] = {
@@ -119,6 +119,28 @@ void SSD1306_DrawBar(uint8_t x, uint8_t y, uint8_t width, uint8_t height,
   }
 }
 
+void SSD1306_DrawChar(uint8_t x, uint8_t y, char character) {
+  const uint8_t *glyph = find_glyph((uint8_t)character);
+  uint8_t column;
+  uint8_t row;
+
+  for (column = 0U; column < 5U; ++column) {
+    for (row = 0U; row < 7U; ++row) {
+      SSD1306_SetPixel((uint8_t)(x + column), (uint8_t)(y + row),
+                       (glyph[column] & (uint8_t)(1U << row)) != 0U);
+    }
+  }
+}
+
+void SSD1306_DrawString(uint8_t x, uint8_t y, const char *text) {
+  if (text == 0) return;
+  while ((*text != '\0') && (x <= (SSD1306_WIDTH - 5U))) {
+    SSD1306_DrawChar(x, y, *text);
+    x = (uint8_t)(x + 6U);
+    ++text;
+  }
+}
+
 bool SSD1306_Update(void) {
   if (!s_ready) {
     return false;
@@ -153,4 +175,56 @@ bool SSD1306_IsReady(void) {
 
 uint32_t SSD1306_GetCommunicationErrorCount(void) {
   return s_communication_errors;
+}
+
+static bool bus_write(const uint8_t *data, size_t length, uint32_t timeout_ms) {
+  if ((s_bus == 0) || (s_bus->write == 0) ||
+      !s_bus->write(s_bus->address, data, length, timeout_ms)) {
+    ++s_communication_errors;
+    return false;
+  }
+  return true;
+}
+
+static bool write_commands(const uint8_t *commands, size_t count) {
+  uint8_t packet[33];
+  if ((commands == 0) || (count == 0U) || (count > (sizeof(packet) - 1U))) {
+    return false;
+  }
+  /* 0x00 后的全部字节均作为命令，一次事务可发送完整初始化序列。 */
+  packet[0] = 0x00U;
+  memcpy(&packet[1], commands, count);
+  return bus_write(packet, count + 1U, 20U);
+}
+
+static bool command(uint8_t value) {
+  return write_commands(&value, 1U);
+}
+
+static bool update_framebuffer(void) {
+  uint8_t page;
+  s_page_packet[0] = 0x40U;
+  for (page = 0U; page < (SSD1306_HEIGHT / 8U); ++page) {
+    uint8_t page_commands[3] = {(uint8_t)(0xB0U + page), 0x00U, 0x10U};
+    if (!write_commands(page_commands, sizeof(page_commands))) {
+      return false;
+    }
+    memcpy(&s_page_packet[1],
+           &s_framebuffer[(uint16_t)page * SSD1306_WIDTH], SSD1306_WIDTH);
+    if (!bus_write(s_page_packet, sizeof(s_page_packet), 20U)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static const uint8_t *find_glyph(uint8_t character) {
+  size_t index;
+  for (index = 0U; index < (sizeof(s_font5x7) / sizeof(s_font5x7[0])); ++index) {
+    if (s_font5x7[index].character == character) return s_font5x7[index].columns;
+  }
+  for (index = 0U; index < (sizeof(s_font5x7) / sizeof(s_font5x7[0])); ++index) {
+    if (s_font5x7[index].character == (uint8_t)'?') return s_font5x7[index].columns;
+  }
+  return s_font5x7[0].columns;
 }
