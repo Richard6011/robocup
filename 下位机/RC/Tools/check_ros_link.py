@@ -5,7 +5,7 @@ import queue
 import struct
 import time
 
-from ros_keyboard_control import (
+from ros_protocol import (
     RosSerial, PROTOCOL_VERSION, MSG_HELLO_REQ, MSG_HELLO_INFO,
     MSG_ARM_REQUEST, MSG_ACK, MSG_MOTION_ACTION, MSG_DISARM,
     MSG_ODOM_STATE, MSG_IMU_STATE, MSG_SYSTEM_STATUS, ACTION_STOP,

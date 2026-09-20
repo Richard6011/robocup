@@ -388,6 +388,8 @@ void CommTxTask(void *argument) {
    * 故障码由 SYSTEM_STATUS 周期携带，避免维护独立事件帧。 */
   uint8_t encoded[UART_PROTOCOL_MAX_FRAME_SIZE];
   uint64_t last_status = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
+  uint8_t retry_pending = 0U;
+  size_t retry_length = 0U;
   (void)argument;
   for (;;) {
     CarAppSnapshot snapshot;
@@ -397,6 +399,11 @@ void CommTxTask(void *argument) {
     if (RosUartBsp_TxBusy()) {
       /* 上一帧尚未发送完时不覆盖缓冲，等待 TX 完成通知。 */
       (void)osThreadFlagsWait(ROS_TX_FLAG, osFlagsWaitAny, 2U);
+      continue;
+    }
+    if (retry_pending != 0U) {
+      if (RosUartBsp_WriteAsync(encoded, retry_length)) retry_pending = 0U;
+      else (void)osDelay(1U);
       continue;
     }
     if (!lock_app()) {
@@ -422,7 +429,12 @@ void CommTxTask(void *argument) {
       last_debug = current;
     }
     unlock_app();
-    if (built && !RosUartBsp_WriteAsync(encoded, length)) (void)osDelay(1U);
+    if (built && !RosUartBsp_WriteAsync(encoded, length)) {
+      /* ACK/完成通知已出队，启动发送失败时保留原帧重试。 */
+      retry_pending = 1U;
+      retry_length = length;
+      (void)osDelay(1U);
+    }
     else if (!built) (void)osDelay(1U);
   }
 }

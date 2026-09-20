@@ -141,7 +141,7 @@ Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环�
 
 | 偏移 | 长度 | 类型 | 字段 | 说明 |
 |---:|---:|---|---|---|
-| 0 | 1 | `uint8` | `action` | `0 STOP`、`1 FORWARD`、`2 BACKWARD`、`3 TURN_LEFT`、`4 TURN_RIGHT` |
+| 0 | 1 | `uint8` | `action` | `0 STOP`、`1 FORWARD`、`2 BACKWARD`、`3 TURN_LEFT`、`4 TURN_RIGHT`、`5 ROTATE_LEFT`、`6 ROTATE_RIGHT` |
 | 1 | 1 | `uint8` | `quarter_turns` | 转弯次数 N；目标角度为 N×90° |
 | 2 | 2 | `uint16` | `speed_mmps` | 速度绝对值；0 使用默认 150 mm/s |
 | 4 | 4 | `uint32` | `distance_mm` | 前进/后退距离；0 表示持续到 STOP |
@@ -149,6 +149,18 @@ Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环�
 动作命令成功接受后立即返回 ACK。前进和后退以启动瞬间的陀螺仪航向为目标，左/右转以启动航向加/减 N×90° 为目标；速度内环和差速环在 10 ms 控制周期运行，角度外环使用陀螺仪航向修正。
 
 ## 7. MCU 发送消息
+
+### 动作保持与终态扩展（2026-09-20）
+
+5/6为持续原地左/右转，发一次保持到STOP或新动作。1/2的distance=0同样保持。
+重复同方向、同速度的无限动作不重置PID/航向。可选20 Hz刷新，不续发也不会因通信超时停车。
+3/4仍为指定方向的N×90°单次任务，不能当作持续命令循环重发。
+
+新增 `0x94 MOTION_RESULT`（11字节，小端 `<BBBff`）：
+action、quarter_turns、result、final_yaw_rad、target_yaw_rad；
+result=0完成、1被新命令/STOP/DISARM/故障打断、2运行中IMU不可用。
+仅有限转角/距离动作上报终态；ACK表示接受，0x94才表示结束。
+详见 [香橙派接口与收发时序](ORANGEPI_CONTROL.md)。本帧无任务ID、无结果重放，主机必须串行管理有限任务，丢失结果不能当成成功。
 
 ### 7.1 `ACK`（`0x80`）
 

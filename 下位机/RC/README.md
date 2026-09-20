@@ -216,7 +216,9 @@ python Tools/ros_keyboard_control.py
 python Tools/ros_keyboard_control.py --port COMx
 ```
 
-按键为：`W/S` 按住前进/后退、松开停车；`A/D` 左/右转 90°；空格停车；`R` 重连并 ARM；`Esc/Q` 停车、DISARM 并退出。程序退出时也会显式发送 STOP 和 DISARM；失去窗口焦点时发送 STOP。注意：蓝牙断线或进程崩溃时不能保证停车，下位机没有通信超时停车，现场须能断开电机电源。
+按键为：`W/S` 前进/后退、`A/D` 持续左/右转，按一下发送一次，松键不停，模拟香橙派状态设定；`J/L` 单次左/右转90°，结果区显示完成或中断。空格停车；`R` 重连并ARM；`Esc/Q` 停车、DISARM并退出。退出或失焦会主动发送停车命令。固件动作本身发一次即可保持，不依赖按键或周期刷新。注意：蓝牙断线或进程崩溃时不能保证停车，下位机没有通信超时停车，现场须能断开电机电源。
+
+香橙派使用同一协议，参见 [ORANGEPI_CONTROL.md](ORANGEPI_CONTROL.md)；无窗口协议模块为 `Tools/ros_protocol.py`。新增持续转向action=5/6，有限动作完成/中断回报为0x94，命令格式保持兼容。
 
 协议封包自检：
 

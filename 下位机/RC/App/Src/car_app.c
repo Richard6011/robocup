@@ -17,19 +17,7 @@ typedef struct {
 
 static CarAppContext s_app;
 
-static bool chassis_config_valid(void) {
-  /* 参数未补齐时仍允许通信和显示，但禁止 ARM。 */
-  return (CAR_HW_MOTOR_BOUND != 0) && (CAR_HW_ENCODER_BOUND != 0) &&
-         Motor_IsBound() && Encoder_IsBound() &&
-         (g_chassis_config.encoder_ppr > 0U) &&
-         (g_chassis_config.gear_ratio > 0.0F) &&
-         (g_chassis_config.wheel_diameter_m > 0.0F) &&
-         (g_chassis_config.wheel_base_m > 0.0F) &&
-         ((g_chassis_config.left_direction == 1) ||
-          (g_chassis_config.left_direction == -1)) &&
-         ((g_chassis_config.right_direction == 1) ||
-          (g_chassis_config.right_direction == -1));
-}
+static uint8_t chassis_config_valid(void);
 
 void CarApp_Init(CarFaultReporter reporter, uint32_t boot_id, uint64_t now_us) {
   memset(&s_app, 0, sizeof(s_app));
@@ -49,6 +37,7 @@ void CarApp_HandleKey(const KeyEvent *event, uint64_t now_us) {
   state = CarApp_GetState();
   /* K2 不再负责上电解锁；运行中短按仍保留为立即停车入口。 */
   if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_ARMED)) {
+    MotionController_Stop();
     MotorControl_Stop();
     RemoteControl_Disarm(now_us);
   } else if ((event->type == KEY_EVENT_LONG_PRESS) && (state == REMOTE_FAULT)) {
@@ -84,6 +73,7 @@ UartAckResult CarApp_AcceptCommand(const RemoteVelocityCommand *command) {
 
 UartAckResult CarApp_AcceptMotion(const MotionActionCommand *command) {
   ImuState imu;
+  uint8_t accepted;
 
   if (command == 0) return UART_ACK_BAD_PAYLOAD;
   if (command->action == MOTION_ACTION_STOP) {
@@ -91,11 +81,15 @@ UartAckResult CarApp_AcceptMotion(const MotionActionCommand *command) {
     MotorControl_Stop();
     return UART_ACK_OK;
   }
+  if (command->action > MOTION_ACTION_ROTATE_RIGHT)
+    return UART_ACK_BAD_PAYLOAD;
+  if ((CarApp_GetState() != REMOTE_ARMED) || FaultManager_IsActive())
+    return UART_ACK_DENIED_STATE;
   imu = ImuEstimator_GetState();
-  if (!MotionController_Start(command, &imu,
-                              OdometryEstimator_Get().path_length_m))
-    return UART_ACK_BUSY;
-  MotorControl_Stop();
+  accepted = MotionController_Start(command, &imu,
+                                   OdometryEstimator_Get().path_length_m);
+  if (accepted == 0U) return UART_ACK_BUSY;
+  if (accepted == 1U) MotorControl_Stop();
   return UART_ACK_OK;
 }
 
@@ -111,6 +105,7 @@ UartAckResult CarApp_ResetOdometry(uint64_t now_us) {
 }
 
 void CarApp_EnterFault(FaultCode code, uint32_t timestamp_ms, uint32_t detail) {
+  MotionController_Stop();
   MotorControl_Stop();
   RemoteControl_EnterFault();
   (void)FaultManager_Latch(code, timestamp_ms, detail);
@@ -131,4 +126,18 @@ void CarApp_GetSnapshot(CarAppSnapshot *snapshot, uint64_t now_us) {
   snapshot->imu_debug = ImuEstimator_GetDebug();
   snapshot->fault = FaultManager_Get();
   snapshot->uptime_ms = (uint32_t)((now_us - s_app.boot_us) / 1000ULL);
+}
+
+static uint8_t chassis_config_valid(void) {
+  /* 参数未补齐时仍允许通信和显示，但禁止 ARM。 */
+  return (CAR_HW_MOTOR_BOUND != 0) && (CAR_HW_ENCODER_BOUND != 0) &&
+         Motor_IsBound() && Encoder_IsBound() &&
+         (g_chassis_config.encoder_ppr > 0U) &&
+         (g_chassis_config.gear_ratio > 0.0F) &&
+         (g_chassis_config.wheel_diameter_m > 0.0F) &&
+         (g_chassis_config.wheel_base_m > 0.0F) &&
+         ((g_chassis_config.left_direction == 1) ||
+          (g_chassis_config.left_direction == -1)) &&
+         ((g_chassis_config.right_direction == 1) ||
+          (g_chassis_config.right_direction == -1));
 }

@@ -12,11 +12,18 @@ static PidController s_angle_pid;
 static MotionControllerState s_state;
 static MotionControllerTelemetry s_telemetry;
 static uint8_t s_settle_count;
+static float s_previous_heading;
+static float s_turn_remaining;
+static MotionResult s_results[8];
+static uint8_t s_result_read;
+static uint8_t s_result_write;
+static uint8_t s_result_count;
 
 static float wrap_pi(float angle);
 static uint8_t imu_ready(const ImuState *imu);
 static uint8_t valid_action(uint8_t action);
 static float clamp_speed(float speed_mps);
+static void finish_action(uint8_t result);
 static void make_wheel_target(float linear_mps, float angular_radps,
                               WheelSpeed *target);
 
@@ -24,6 +31,8 @@ void MotionController_Init(const ChassisConfig *chassis) {
   memset(&s_state, 0, sizeof(s_state));
   memset(&s_telemetry, 0, sizeof(s_telemetry));
   s_settle_count = 0U;
+  s_result_read = s_result_write = s_result_count = 0U;
+  s_previous_heading = s_turn_remaining = 0.0F;
   s_wheel_base = (chassis != 0) ? chassis->wheel_base_m : 0.0F;
   PID_Init(&s_angle_pid, CAR_ANGLE_KP, CAR_ANGLE_KI, CAR_ANGLE_KD,
            CAR_ANGLE_INTEGRAL_LIMIT, CAR_ANGLE_OUTPUT_LIMIT_RADPS);
@@ -40,25 +49,40 @@ uint8_t MotionController_Start(const MotionActionCommand *command,
     return 1U;
   }
   if ((imu == 0) || !imu_ready(imu)) return 0U;
-  if (!valid_action(command->action) || (s_wheel_base <= 0.0F)) return 0U;
+  if (!valid_action(command->action) || !isfinite(s_wheel_base) ||
+      (s_wheel_base <= 0.0F) || !isfinite(path_length_m)) return 0U;
 
   speed_mps = (command->speed_mmps == 0U)
                   ? CAR_ACTION_DEFAULT_SPEED_MPS
                   : (float)command->speed_mmps / 1000.0F;
   speed_mps = clamp_speed(speed_mps);
+  /* 预留一个终态槽给当前动作；上位机慢时拒绝新命令而非丢完成事件。 */
+  if (s_result_count >= 7U) return 0U;
+  if ((s_state.active != 0U) && (s_state.action == command->action) &&
+      (command->distance_mm == 0U) && (s_state.distance_target_m == 0.0F) &&
+      ((command->action <= MOTION_ACTION_BACKWARD) ||
+       (command->action >= MOTION_ACTION_ROTATE_LEFT)) &&
+      (fabsf(s_state.speed_mps) == speed_mps)) return 2U;
+  s_telemetry.current_heading_rad = imu->relative_yaw_rad;
+  finish_action(MOTION_RESULT_INTERRUPTED);
   s_state.action = command->action;
+  s_state.quarter_turns = 0U;
   s_state.speed_mps = speed_mps;
   s_state.distance_start_m = path_length_m;
   s_state.distance_target_m = 0.0F;
   s_state.target_heading_rad = imu->relative_yaw_rad;
+  s_previous_heading = imu->relative_yaw_rad;
+  s_turn_remaining = 0.0F;
   s_state.settling = 0U;
   s_settle_count = 0U;
   if ((command->action == MOTION_ACTION_TURN_LEFT) ||
       (command->action == MOTION_ACTION_TURN_RIGHT)) {
     uint8_t turns = command->quarter_turns;
     if (turns == 0U) turns = 1U;
+    s_state.quarter_turns = turns;
     turn_rad = (float)turns * 1.57079632679F;
     if (command->action == MOTION_ACTION_TURN_RIGHT) turn_rad = -turn_rad;
+    s_turn_remaining = turn_rad;
     s_state.target_heading_rad = wrap_pi(imu->relative_yaw_rad + turn_rad);
     s_state.speed_mps = 0.0F;
   } else if (command->action == MOTION_ACTION_BACKWARD) {
@@ -70,37 +94,63 @@ uint8_t MotionController_Start(const MotionActionCommand *command,
     s_state.distance_target_m = (float)command->distance_mm / 1000.0F;
   }
   s_state.active = 1U;
+  s_telemetry.current_heading_rad = imu->relative_yaw_rad;
   PID_Reset(&s_angle_pid);
   return 1U;
 }
 
 void MotionController_Stop(void) {
-  memset(&s_state, 0, sizeof(s_state));
-  memset(&s_telemetry, 0, sizeof(s_telemetry));
-  s_settle_count = 0U;
-  PID_Reset(&s_angle_pid);
+  finish_action(MOTION_RESULT_INTERRUPTED);
+}
+
+uint8_t MotionController_TakeResult(MotionResult *result) {
+  if ((result == 0) || (s_result_count == 0U)) return 0U;
+  *result = s_results[s_result_read];
+  s_result_read = (uint8_t)((s_result_read + 1U) % 8U);
+  --s_result_count;
+  return 1U;
 }
 
 uint8_t MotionController_Update(float dt_s, const ImuState *imu,
                                 float path_length_m, WheelSpeed *target) {
   float error;
   float angular_radps;
+  float linear_mps;
+  float turn_rate = 0.0F;
 
-  if ((target == 0) || (dt_s <= 0.0F)) return 0U;
+  if ((target == 0) || !isfinite(dt_s) || (dt_s <= 0.0F)) return 0U;
   target->left_mps = 0.0F;
   target->right_mps = 0.0F;
   if (s_state.active == 0U) return 1U;
-  if (!imu_ready(imu)) return 0U;
+  if (!imu_ready(imu)) {
+    finish_action(MOTION_RESULT_IMU_UNAVAILABLE);
+    return 0U;
+  }
+  s_telemetry.current_heading_rad = imu->relative_yaw_rad;
 
   if ((s_state.distance_target_m > 0.0F) &&
       ((path_length_m - s_state.distance_start_m) >= s_state.distance_target_m)) {
-    MotionController_Stop();
+    finish_action(MOTION_RESULT_DONE);
     return 1U;
   }
 
+  linear_mps = s_state.speed_mps;
   error = wrap_pi(s_state.target_heading_rad - imu->relative_yaw_rad);
-  if ((s_state.action == MOTION_ACTION_TURN_LEFT) ||
-      (s_state.action == MOTION_ACTION_TURN_RIGHT)) {
+  if ((s_state.action == MOTION_ACTION_ROTATE_LEFT) ||
+      (s_state.action == MOTION_ACTION_ROTATE_RIGHT)) {
+    linear_mps = 0.0F;
+    turn_rate = fminf(2.0F * s_state.speed_mps / s_wheel_base,
+                     CAR_ANGLE_OUTPUT_LIMIT_RADPS);
+    if (s_state.action == MOTION_ACTION_ROTATE_RIGHT) turn_rate = -turn_rate;
+    /* 连续推进参考航向，陀螺仪纠偏；限制参考领先量防止滞后时积累整圈误差。 */
+    error = fmaxf(-0.35F, fminf(0.35F, error + turn_rate * dt_s));
+    s_state.target_heading_rad = wrap_pi(imu->relative_yaw_rad + error);
+  } else if ((s_state.action == MOTION_ACTION_TURN_LEFT) ||
+             (s_state.action == MOTION_ACTION_TURN_RIGHT)) {
+    /* 用相邻yaw增量累计，N×90°保持指定方向，不被±pi折叠成最短路径。 */
+    s_turn_remaining -= wrap_pi(imu->relative_yaw_rad - s_previous_heading);
+    s_previous_heading = imu->relative_yaw_rad;
+    error = s_turn_remaining;
     if ((fabsf(error) <= CAR_ANGLE_TOLERANCE_RAD) &&
         (fabsf(imu->gyro_radps[2]) <= CAR_ANGLE_SETTLE_GYRO_RADPS)) {
       if (s_settle_count < CAR_ANGLE_SETTLE_CYCLES) ++s_settle_count;
@@ -109,21 +159,24 @@ uint8_t MotionController_Update(float dt_s, const ImuState *imu,
     }
     s_state.settling = (s_settle_count != 0U) ? 1U : 0U;
     if (s_settle_count >= CAR_ANGLE_SETTLE_CYCLES) {
-      MotionController_Stop();
+      finish_action(MOTION_RESULT_DONE);
       return 1U;
     }
   }
 
-  angular_radps = PID_Update(&s_angle_pid, error, 0.0F, dt_s);
+  angular_radps = turn_rate + PID_Update(&s_angle_pid, error, 0.0F, dt_s);
+  angular_radps = fmaxf(-CAR_ANGLE_OUTPUT_LIMIT_RADPS,
+                       fminf(CAR_ANGLE_OUTPUT_LIMIT_RADPS, angular_radps));
   s_telemetry.active = s_state.active;
   s_telemetry.action = s_state.action;
   s_telemetry.target_heading_rad = s_state.target_heading_rad;
   s_telemetry.current_heading_rad = imu->relative_yaw_rad;
   s_telemetry.heading_error_rad = error;
   s_telemetry.angular_output_radps = angular_radps;
-  make_wheel_target(s_state.speed_mps, angular_radps, target);
+  make_wheel_target(linear_mps, angular_radps, target);
   return 1U;
 }
+
 
 uint8_t MotionController_IsActive(void) { return s_state.active; }
 
@@ -154,7 +207,27 @@ static uint8_t imu_ready(const ImuState *imu) {
 
 static uint8_t valid_action(uint8_t action) {
   return (action >= MOTION_ACTION_FORWARD) &&
-         (action <= MOTION_ACTION_TURN_RIGHT);
+         (action <= MOTION_ACTION_ROTATE_RIGHT);
+}
+
+static void finish_action(uint8_t result) {
+  if ((s_state.active != 0U) &&
+      ((s_state.distance_target_m > 0.0F) ||
+       (s_state.action == MOTION_ACTION_TURN_LEFT) ||
+       (s_state.action == MOTION_ACTION_TURN_RIGHT))) {
+    MotionResult *event = &s_results[s_result_write];
+    event->action = s_state.action;
+    event->quarter_turns = s_state.quarter_turns;
+    event->result = result;
+    event->final_heading_rad = s_telemetry.current_heading_rad;
+    event->target_heading_rad = s_state.target_heading_rad;
+    s_result_write = (uint8_t)((s_result_write + 1U) % 8U);
+    ++s_result_count;
+  }
+  memset(&s_state, 0, sizeof(s_state));
+  memset(&s_telemetry, 0, sizeof(s_telemetry));
+  s_settle_count = 0U;
+  PID_Reset(&s_angle_pid);
 }
 
 static float clamp_speed(float speed_mps) {

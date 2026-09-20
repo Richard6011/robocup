@@ -22,11 +22,134 @@ static size_t s_pending_read;
 static size_t s_pending_write;
 static size_t s_pending_count;
 static uint32_t s_boot_id;
-static bool s_peer_compatible;
+static uint8_t s_peer_compatible;
 static uint64_t s_last_rx_byte_us;
 static RosLinkStatistics s_statistics;
 
-static bool enqueue(uint8_t type, const uint8_t *payload, uint16_t length) {
+static uint8_t enqueue(uint8_t type, const uint8_t *payload, uint16_t length);
+
+static void enqueue_ack(const UartProtocolFrame *request, UartAckResult result);
+
+static void enqueue_hello(void);
+
+static void process_frame(const UartProtocolFrame *frame, uint64_t received_us);
+
+void RosLink_Init(uint32_t boot_id) {
+  UartProtocolDecoder_Init(&s_decoder);
+  memset(s_pending, 0, sizeof(s_pending));
+  memset(&s_statistics, 0, sizeof(s_statistics));
+  s_pending_read = s_pending_write = s_pending_count = 0U;
+  s_boot_id = boot_id;
+  s_peer_compatible = false;
+  s_last_rx_byte_us = 0U;
+}
+
+void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
+  UartProtocolFrame frame;
+  if ((s_last_rx_byte_us != 0U) &&
+      ((received_us - s_last_rx_byte_us) > CAR_PROTOCOL_INTERBYTE_TIMEOUT_US))
+    /* 半帧长时间没有后续字节时，认为链路中断并重新搜帧。 */
+    UartProtocolDecoder_ResetFrame(&s_decoder);
+  s_last_rx_byte_us = received_us;
+  UartDecodeResult result = UartProtocolDecoder_Push(&s_decoder, byte, &frame);
+  if (result == UART_DECODE_FRAME) process_frame(&frame, received_us);
+  s_statistics.crc_errors = s_decoder.crc_errors;
+  s_statistics.format_errors = s_decoder.format_errors;
+  s_statistics.decoder_overflows = s_decoder.overflow_errors;
+}
+
+static uint8_t encode_message(uint8_t type, const uint8_t *payload, uint16_t payload_length,
+                           uint64_t now_us, uint8_t *encoded, size_t capacity,
+                           size_t *length);
+
+bool RosLink_BuildPending(uint64_t now_us, uint8_t *encoded, size_t capacity,
+                          size_t *length) {
+  PendingMessage message;
+  MotionResult result;
+  uint8_t payload[11];
+  /* 先发ACK再发动作终态；结果留在控制器队列，不与ACK争抢队列槽。 */
+  if (capacity < 16U) return false;
+  if (s_pending_count == 0U) {
+    if (MotionController_TakeResult(&result) == 0U) return false;
+    payload[0] = result.action;
+    payload[1] = result.quarter_turns;
+    payload[2] = result.result;
+    UartProtocol_WriteFloat(&payload[3], result.final_heading_rad);
+    UartProtocol_WriteFloat(&payload[7], result.target_heading_rad);
+    return encode_message(UART_MSG_MOTION_RESULT, payload, sizeof(payload),
+                          now_us, encoded, capacity, length);
+  }
+  message = s_pending[s_pending_read];
+  s_pending_read = (s_pending_read + 1U) % PENDING_DEPTH;
+  --s_pending_count;
+  return encode_message(message.type, message.payload, message.payload_length,
+                        now_us, encoded, capacity, length);
+}
+
+bool RosLink_BuildOdometry(const CarAppSnapshot *s, uint64_t now_us,
+                           uint8_t *encoded, size_t capacity, size_t *length) {
+  /* ODOM_STATE 字段按 UART_PROTOCOL.md 的偏移逐一写入，禁止结构体直传。 */
+  uint8_t p[21]; size_t o = 0U;
+#define PUT_ODOM_FLOAT(v) do { UartProtocol_WriteFloat(&p[o], (v)); o += 4U; } while (0)
+  PUT_ODOM_FLOAT(s->odometry.x_m); PUT_ODOM_FLOAT(s->odometry.y_m);
+  PUT_ODOM_FLOAT(s->odometry.yaw_rad); PUT_ODOM_FLOAT(s->odometry.linear_mps);
+  PUT_ODOM_FLOAT(s->odometry.angular_radps);
+#undef PUT_ODOM_FLOAT
+  p[o++] = (uint8_t)(s->odometry.status_flags & 0xFFU);
+  return encode_message(UART_MSG_ODOM_STATE, p, (uint16_t)o, now_us, encoded, capacity, length);
+}
+
+bool RosLink_BuildImu(const CarAppSnapshot *s, uint64_t now_us,
+                      uint8_t *encoded, size_t capacity, size_t *length) {
+  uint8_t p[29]; size_t o = 0U, i;
+  for (i = 0U; i < 3U; ++i) { UartProtocol_WriteFloat(&p[o], s->imu.accel_mps2[i]); o += 4U; }
+  for (i = 0U; i < 3U; ++i) { UartProtocol_WriteFloat(&p[o], s->imu.gyro_radps[i]); o += 4U; }
+  UartProtocol_WriteFloat(&p[o], s->imu.relative_yaw_rad); o += 4U;
+  {
+    /* 内部状态保留 32 位，串口 v1.2.12 仅发送低 8 位；当前定义的状态位均在低位。 */
+    p[o++] = (uint8_t)(s->imu.status_flags & 0xFFU);
+  }
+  return encode_message(UART_MSG_IMU_STATE, p, (uint16_t)o, now_us, encoded, capacity, length);
+}
+
+bool RosLink_BuildImuDebug(const CarAppSnapshot *s, uint64_t now_us,
+                           uint8_t *encoded, size_t capacity, size_t *length) {
+  uint8_t p[21]; size_t o = 0U;
+#define PUT_DEBUG_FLOAT(v) do { UartProtocol_WriteFloat(&p[o], (v)); o += 4U; } while (0)
+  PUT_DEBUG_FLOAT(s->imu_debug.velocity_x_mps); PUT_DEBUG_FLOAT(s->imu_debug.velocity_y_mps);
+  PUT_DEBUG_FLOAT(s->imu_debug.position_x_m); PUT_DEBUG_FLOAT(s->imu_debug.position_y_m);
+  PUT_DEBUG_FLOAT(s->imu_debug.relative_yaw_rad);
+#undef PUT_DEBUG_FLOAT
+  p[o++] = (uint8_t)(s->imu_debug.status_flags & 0xFFU);
+  return encode_message(UART_MSG_IMU_DEBUG, p, (uint16_t)o, now_us, encoded, capacity, length);
+}
+
+bool RosLink_BuildStatus(const CarAppSnapshot *s, uint64_t now_us,
+                         uint32_t uart_overflows, uint8_t *encoded,
+                         size_t capacity, size_t *length) {
+  RosLinkStatistics stats = RosLink_GetStatistics();
+  uint8_t p[7] = {0U};
+  uint64_t communication_error_sum =
+      (uint64_t)stats.crc_errors +
+      (uint64_t)stats.format_errors +
+      (uint64_t)stats.decoder_overflows +
+      (uint64_t)uart_overflows +
+      (uint64_t)stats.tx_drops;
+  /* 汇总字段仍为 uint32；超过可表示范围时饱和，避免回绕成较小的错误数。 */
+  uint32_t communication_errors = communication_error_sum > 0xFFFFFFFFULL ?
+      0xFFFFFFFFUL : (uint32_t)communication_error_sum;
+
+  (void)now_us;
+  p[0] = (uint8_t)s->remote.state;
+  p[1] = s->remote.command_saturated ? 1U : 0U;
+  p[2] = (uint8_t)s->fault.code;
+  UartProtocol_WriteU32(&p[3], communication_errors);
+  return encode_message(UART_MSG_SYSTEM_STATUS, p, sizeof(p), now_us, encoded, capacity, length);
+}
+
+RosLinkStatistics RosLink_GetStatistics(void) { return s_statistics; }
+
+static uint8_t enqueue(uint8_t type, const uint8_t *payload, uint16_t length) {
   /* 队列满时拒绝低优先级遥测，不能影响控制安全路径。 */
   PendingMessage *message;
   if ((length > sizeof(s_pending[0].payload)) || (s_pending_count >= PENDING_DEPTH)) {
@@ -135,31 +258,7 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
   }
 }
 
-void RosLink_Init(uint32_t boot_id) {
-  UartProtocolDecoder_Init(&s_decoder);
-  memset(s_pending, 0, sizeof(s_pending));
-  memset(&s_statistics, 0, sizeof(s_statistics));
-  s_pending_read = s_pending_write = s_pending_count = 0U;
-  s_boot_id = boot_id;
-  s_peer_compatible = false;
-  s_last_rx_byte_us = 0U;
-}
-
-void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
-  UartProtocolFrame frame;
-  if ((s_last_rx_byte_us != 0U) &&
-      ((received_us - s_last_rx_byte_us) > CAR_PROTOCOL_INTERBYTE_TIMEOUT_US))
-    /* 半帧长时间没有后续字节时，认为链路中断并重新搜帧。 */
-    UartProtocolDecoder_ResetFrame(&s_decoder);
-  s_last_rx_byte_us = received_us;
-  UartDecodeResult result = UartProtocolDecoder_Push(&s_decoder, byte, &frame);
-  if (result == UART_DECODE_FRAME) process_frame(&frame, received_us);
-  s_statistics.crc_errors = s_decoder.crc_errors;
-  s_statistics.format_errors = s_decoder.format_errors;
-  s_statistics.decoder_overflows = s_decoder.overflow_errors;
-}
-
-static bool encode_message(uint8_t type, const uint8_t *payload, uint16_t payload_length,
+static uint8_t encode_message(uint8_t type, const uint8_t *payload, uint16_t payload_length,
                            uint64_t now_us, uint8_t *encoded, size_t capacity,
                            size_t *length) {
   UartProtocolFrame frame;
@@ -174,77 +273,3 @@ static bool encode_message(uint8_t type, const uint8_t *payload, uint16_t payloa
   if (length != 0) *length = result;
   return result != 0U;
 }
-
-bool RosLink_BuildPending(uint64_t now_us, uint8_t *encoded, size_t capacity,
-                          size_t *length) {
-  PendingMessage message;
-  if (s_pending_count == 0U) return false;
-  message = s_pending[s_pending_read];
-  s_pending_read = (s_pending_read + 1U) % PENDING_DEPTH;
-  --s_pending_count;
-  return encode_message(message.type, message.payload, message.payload_length,
-                        now_us, encoded, capacity, length);
-}
-
-bool RosLink_BuildOdometry(const CarAppSnapshot *s, uint64_t now_us,
-                           uint8_t *encoded, size_t capacity, size_t *length) {
-  /* ODOM_STATE 字段按 UART_PROTOCOL.md 的偏移逐一写入，禁止结构体直传。 */
-  uint8_t p[21]; size_t o = 0U;
-#define PUT_ODOM_FLOAT(v) do { UartProtocol_WriteFloat(&p[o], (v)); o += 4U; } while (0)
-  PUT_ODOM_FLOAT(s->odometry.x_m); PUT_ODOM_FLOAT(s->odometry.y_m);
-  PUT_ODOM_FLOAT(s->odometry.yaw_rad); PUT_ODOM_FLOAT(s->odometry.linear_mps);
-  PUT_ODOM_FLOAT(s->odometry.angular_radps);
-#undef PUT_ODOM_FLOAT
-  p[o++] = (uint8_t)(s->odometry.status_flags & 0xFFU);
-  return encode_message(UART_MSG_ODOM_STATE, p, (uint16_t)o, now_us, encoded, capacity, length);
-}
-
-bool RosLink_BuildImu(const CarAppSnapshot *s, uint64_t now_us,
-                      uint8_t *encoded, size_t capacity, size_t *length) {
-  uint8_t p[29]; size_t o = 0U, i;
-  for (i = 0U; i < 3U; ++i) { UartProtocol_WriteFloat(&p[o], s->imu.accel_mps2[i]); o += 4U; }
-  for (i = 0U; i < 3U; ++i) { UartProtocol_WriteFloat(&p[o], s->imu.gyro_radps[i]); o += 4U; }
-  UartProtocol_WriteFloat(&p[o], s->imu.relative_yaw_rad); o += 4U;
-  {
-    /* 内部状态保留 32 位，串口 v1.2.12 仅发送低 8 位；当前定义的状态位均在低位。 */
-    p[o++] = (uint8_t)(s->imu.status_flags & 0xFFU);
-  }
-  return encode_message(UART_MSG_IMU_STATE, p, (uint16_t)o, now_us, encoded, capacity, length);
-}
-
-bool RosLink_BuildImuDebug(const CarAppSnapshot *s, uint64_t now_us,
-                           uint8_t *encoded, size_t capacity, size_t *length) {
-  uint8_t p[21]; size_t o = 0U;
-#define PUT_DEBUG_FLOAT(v) do { UartProtocol_WriteFloat(&p[o], (v)); o += 4U; } while (0)
-  PUT_DEBUG_FLOAT(s->imu_debug.velocity_x_mps); PUT_DEBUG_FLOAT(s->imu_debug.velocity_y_mps);
-  PUT_DEBUG_FLOAT(s->imu_debug.position_x_m); PUT_DEBUG_FLOAT(s->imu_debug.position_y_m);
-  PUT_DEBUG_FLOAT(s->imu_debug.relative_yaw_rad);
-#undef PUT_DEBUG_FLOAT
-  p[o++] = (uint8_t)(s->imu_debug.status_flags & 0xFFU);
-  return encode_message(UART_MSG_IMU_DEBUG, p, (uint16_t)o, now_us, encoded, capacity, length);
-}
-
-bool RosLink_BuildStatus(const CarAppSnapshot *s, uint64_t now_us,
-                         uint32_t uart_overflows, uint8_t *encoded,
-                         size_t capacity, size_t *length) {
-  RosLinkStatistics stats = RosLink_GetStatistics();
-  uint8_t p[7] = {0U};
-  uint64_t communication_error_sum =
-      (uint64_t)stats.crc_errors +
-      (uint64_t)stats.format_errors +
-      (uint64_t)stats.decoder_overflows +
-      (uint64_t)uart_overflows +
-      (uint64_t)stats.tx_drops;
-  /* 汇总字段仍为 uint32；超过可表示范围时饱和，避免回绕成较小的错误数。 */
-  uint32_t communication_errors = communication_error_sum > 0xFFFFFFFFULL ?
-      0xFFFFFFFFUL : (uint32_t)communication_error_sum;
-
-  (void)now_us;
-  p[0] = (uint8_t)s->remote.state;
-  p[1] = s->remote.command_saturated ? 1U : 0U;
-  p[2] = (uint8_t)s->fault.code;
-  UartProtocol_WriteU32(&p[3], communication_errors);
-  return encode_message(UART_MSG_SYSTEM_STATUS, p, sizeof(p), now_us, encoded, capacity, length);
-}
-
-RosLinkStatistics RosLink_GetStatistics(void) { return s_statistics; }

@@ -11,7 +11,9 @@ typedef enum {
   MOTION_ACTION_FORWARD = 1U,
   MOTION_ACTION_BACKWARD = 2U,
   MOTION_ACTION_TURN_LEFT = 3U,
-  MOTION_ACTION_TURN_RIGHT = 4U
+  MOTION_ACTION_TURN_RIGHT = 4U,
+  MOTION_ACTION_ROTATE_LEFT = 5U,
+  MOTION_ACTION_ROTATE_RIGHT = 6U
 } MotionAction;
 
 typedef struct {
@@ -25,6 +27,7 @@ typedef struct {
   uint8_t active;
   uint8_t action;
   uint8_t settling;
+  uint8_t quarter_turns;
   float target_heading_rad;
   float speed_mps;
   float distance_target_m;
@@ -40,9 +43,25 @@ typedef struct {
   float angular_output_radps;
 } MotionControllerTelemetry;
 
+typedef enum {
+  MOTION_RESULT_DONE = 0U,
+  MOTION_RESULT_INTERRUPTED = 1U,
+  MOTION_RESULT_IMU_UNAVAILABLE = 2U
+} MotionResultCode;
+
+typedef struct {
+  uint8_t action;
+  uint8_t quarter_turns;
+  uint8_t result;
+  float final_heading_rad;
+  float target_heading_rad;
+} MotionResult;
+
 void MotionController_Init(const ChassisConfig *chassis);
 uint8_t MotionController_Start(const MotionActionCommand *command,
                                const ImuState *imu, float path_length_m);
+/* Start: 0拒绝，1新动作，2同一无限动作刷新（不重置PID/航向）。 */
+uint8_t MotionController_TakeResult(MotionResult *result);
 void MotionController_Stop(void);
 uint8_t MotionController_Update(float dt_s, const ImuState *imu,
                                 float path_length_m, WheelSpeed *target);

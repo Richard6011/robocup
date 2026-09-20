@@ -149,7 +149,7 @@ ROS 主接口使用离散动作，Payload 固定 8 字节：
 
 | 偏移 | 长度 | 字段 |
 |---:|---:|---|
-| 0 | 1 | `action`：`0 STOP`、`1 FORWARD`、`2 BACKWARD`、`3 TURN_LEFT`、`4 TURN_RIGHT` |
+| 0 | 1 | `action`：`0 STOP`、`1 FORWARD`、`2 BACKWARD`、`3 TURN_LEFT`、`4 TURN_RIGHT`、`5 ROTATE_LEFT`、`6 ROTATE_RIGHT` |
 | 1 | 1 | `quarter_turns`：转弯次数 N |
 | 2 | 2 | `speed_mmps`：速度绝对值，0 使用 150 mm/s |
 | 4 | 4 | `distance_mm`：前进/后退距离，0 表示直到 STOP |
@@ -157,6 +157,17 @@ ROS 主接口使用离散动作，Payload 固定 8 字节：
 每条动作返回 `ACK`。前进和后退保持启动时的陀螺仪航向；转弯目标为启动航向加减 N×90°，到达目标后自动停车。动作执行前必须完成上电静止校准。
 
 ## 4. MCU 发送给主机
+
+### `MOTION_RESULT`（`0x94`，11字节）
+
+小端 `<BBBff`：action、quarter_turns、result、final_yaw_rad、target_yaw_rad。
+result：0正常完成、1被STOP/新动作/DISARM/故障打断、2运行中IMU不可用。
+有限转角和距离动作每次产生一个终态；持续动作没有自动完成通知。
+ACK_OK只表示接受，不能替代完成通知。
+
+action=5/6为持续原地左/右转，收到一次就保持到STOP或新动作；同方向、同速度重复发送不重置控制器。
+action=1/2且distance=0也采用同样的幂等保持语义。可选50 ms刷新，不要求续发。
+3/4保持单次N×90°语义，勿周期重发。详情及香橙派集成限制见 [ORANGEPI_CONTROL.md](ORANGEPI_CONTROL.md)。
 
 ### 4.1 `ACK`（`0x80`）
 

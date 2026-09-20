@@ -301,3 +301,14 @@ IMU和OLED任务支持运行期重试；TIM1/TIM2/TIM3初始化在启动阶段�
 - `python Tools/check_ros_link.py --port COM9`可复查；只发送握手、使能及停车，不发送非零运动指令，结束DISARM。
 - 上位机：`python Tools/ros_keyboard_control.py --port COM9`，连接后自动HELLO/ARM。移动键需要ARM成功；退出STOP/DISARM，失焦STOP。链路断开/程序崩溃不能保证停车，下位机仍无通信超时停车。
 - 验证边界：已编译、烧录、回读和静止双向通信；本轮未重新测试实车运动，也未改PID。
+# 2026-09-20 持续转向与动作终态
+
+- 基线提交：`0fd5979`。UART2/COM9/921600及PID增益、轮子极性不变。
+- action=5/6持续转向；1/2(distance=0)/5/6同方向同速度刷新不重置控制器。无通信超时停车。
+- 原3/4单次转弯保留；累计相邻yaw增量支持指定方向N×90°。新增0x94有限动作终态（完成/打断/IMU不可用）；TX启动失败保留帧重试。无结果确认或断线重放保证。
+- 主机C测试使用实际motion_controller/ros_link源码及模拟IMU，覆盖保持10秒、20Hz刷新、STOP、当前航向切换、左右90/180、270/360/720度、结束一次性回报、中断、IMU失效、结果队列背压和CRC帧解析。MSVC C11 /utf-8 /W3 /WX编译并运行通过。
+- 6项Python协议/键盘回归通过；抽出不依赖Tkinter的 `Tools/ros_protocol.py`，香橙派接口见 `ORANGEPI_CONTROL.md`。
+- `cmake --build build/Debug`通过，FLASH 95592字节；HEX SHA256 `5915B75E6A672B8DECA765B50092052EB6DEF67104A9252B5F732C538A0E8DBD`。
+- DAPLink `ffa84b16` / STM32H743xx，以attach+software reset烧录完成；HEX两段664+94920字节全量回读一致。存在与上轮相同的CoreSight扫描警告，但有效段校验通过。
+- 烧录前COM9 STOP/DISARM均应答成功，静止速度0。复位后首轮检查落在5秒IMU校准窗口（flags=2），未作为通过；校准完成后复查flags=5、fault=0、通信错误0、线速度0，HELLO/ARM/STOP/DISARM全部正常。该次静止窗口IMU613帧、ODOM154帧。
+- 验证边界：本轮无任何非零实车运动命令。新持续转向动态性能及实车转角完成通知尚未做运动验收；不能用主机模拟测试替代实车结果。

@@ -1,10 +1,9 @@
 """Small Windows keyboard controller for the car's ROS binary UART protocol.
 
 Keys:
-  W: forward until released
-  S: backward until released
-  A: left 90 degrees
-  D: right 90 degrees
+  W/S: latch forward/backward until STOP or another action
+  A/D: latch continuous left/right until STOP or another action
+  J/L: one-shot left/right 90 degrees
   Space: stop
   R: reconnect and ARM
   Esc/Q: stop, DISARM, and quit
@@ -24,154 +23,20 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-try:
-    import serial
-    from serial.tools import list_ports
-    from serial import SerialException
-except ImportError as exc:  # pragma: no cover - shown in the GUI
-    serial = None
-    list_ports = None
-    SerialException = Exception
-    _SERIAL_IMPORT_ERROR = exc
+if __package__:
+    from .ros_protocol import *
+else:
+    from ros_protocol import *
 
-
-SYNC = b"\x55\xAA"
-PROTOCOL_VERSION = 1
-BAUDRATE = 921600
-MAX_PAYLOAD = 128
-
-MSG_HELLO_REQ = 0x01
-MSG_ARM_REQUEST = 0x10
-MSG_DISARM = 0x11
-MSG_MOTION_ACTION = 0x13
-MSG_ACK = 0x80
-MSG_HELLO_INFO = 0x81
-MSG_ODOM_STATE = 0x90
-MSG_IMU_STATE = 0x91
-MSG_SYSTEM_STATUS = 0x93
-
-ACTION_STOP = 0
-ACTION_FORWARD = 1
-ACTION_BACKWARD = 2
-ACTION_TURN_LEFT = 3
-ACTION_TURN_RIGHT = 4
-
-ACK_NAMES = {
-    0: "ACK_OK",
-    1: "ACK_DENIED_STATE",
-    2: "ACK_DENIED_CONFIG",
-    3: "ACK_BAD_PAYLOAD",
-    4: "ACK_UNSUPPORTED",
-    5: "ACK_BUSY",
-    6: "ACK_VERSION_MISMATCH",
-}
-
-
-def crc8(data: bytes) -> int:
-    value = 0
-    for byte in data:
-        value ^= byte
-        for _ in range(8):
-            value = ((value << 1) ^ 0x07) & 0xFF if value & 0x80 else (value << 1) & 0xFF
-    return value
-
-
-def encode_frame(message_type: int, payload: bytes = b"") -> bytes:
-    if len(payload) > MAX_PAYLOAD:
-        raise ValueError("payload is too large")
-    body = bytes((message_type, len(payload))) + payload
-    return SYNC + body + bytes((crc8(body),))
-
-
-def motion_payload(action: int, quarters: int = 0, speed_mmps: int = 0,
-                   distance_mm: int = 0) -> bytes:
-    return struct.pack("<BBHI", action, quarters, speed_mmps, distance_mm)
-
-
-class RosSerial:
-    """Threaded serial transport with a small binary frame decoder."""
-
-    def __init__(self, port: str, on_frame, on_error):
-        self.port_name = port
-        self.on_frame = on_frame
-        self.on_error = on_error
-        self.serial_port = None
-        self.thread = None
-        self.running = False
-        self.tx_lock = threading.Lock()
-        self.rx_buffer = bytearray()
-
-    @property
-    def connected(self) -> bool:
-        return self.serial_port is not None and self.serial_port.is_open
-
-    def open(self) -> None:
-        if serial is None:
-            raise RuntimeError(f"pyserial is required: {_SERIAL_IMPORT_ERROR}")
-        self.serial_port = serial.Serial(
-            self.port_name, BAUDRATE, timeout=0.05, write_timeout=0.5
-        )
-        self.running = True
-        self.thread = threading.Thread(target=self._reader, daemon=True)
-        self.thread.start()
-
-    def close(self) -> None:
-        self.running = False
-        port = self.serial_port
-        self.serial_port = None
-        if port is not None:
-            try:
-                port.close()
-            except Exception:
-                pass
-
-    def send(self, message_type: int, payload: bytes = b"") -> None:
-        if not self.connected:
-            raise RuntimeError("serial port is not connected")
-        frame = encode_frame(message_type, payload)
-        with self.tx_lock:
-            self.serial_port.write(frame)
-            self.serial_port.flush()
-
-    def _reader(self) -> None:
-        try:
-            while self.running and self.connected:
-                data = self.serial_port.read(256)
-                if data:
-                    self.rx_buffer.extend(data)
-                    self._decode_frames()
-        except Exception as exc:
-            if self.running:
-                self.on_error(str(exc))
-
-    def _decode_frames(self) -> None:
-        while True:
-            if len(self.rx_buffer) < 5:
-                return
-            if self.rx_buffer[:2] != SYNC:
-                del self.rx_buffer[0]
-                continue
-            payload_length = self.rx_buffer[3]
-            if payload_length > MAX_PAYLOAD:
-                del self.rx_buffer[0]
-                continue
-            frame_length = payload_length + 5
-            if len(self.rx_buffer) < frame_length:
-                return
-            frame = bytes(self.rx_buffer[:frame_length])
-            del self.rx_buffer[:frame_length]
-            if crc8(frame[2:-1]) != frame[-1]:
-                self.on_error("收到 CRC 错误帧")
-                continue
-            self.on_frame(frame[2], frame[4:-1])
-
+ROTATION_SPEED_MMPS = 75  # A/D: half the previous nominal 150 mm/s wheel speed.
 
 class KeyboardController:
     def __init__(self, root: tk.Tk, port_name: str):
         self.root = root
         self.port_var = tk.StringVar(value=port_name or "COM9")
         self.status_var = tk.StringVar(value="未连接")
-        self.detail_var = tk.StringVar(value="W/S前进后退，A/D转90°，空格停车")
+        self.detail_var = tk.StringVar(value="W/S前进后退，A/D持续转向，J/L转90°")
+        self.result_var = tk.StringVar(value="动作结果：--（ACK仅表示命令已接受）")
         self.odom_var = tk.StringVar(value="里程计：--")
         self.imu_var = tk.StringVar(value="IMU：--")
         self.events = queue.Queue()
@@ -186,9 +51,9 @@ class KeyboardController:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
     def _build_ui(self) -> None:
-        self.root.title("小车 ROS 键盘控制")
-        self.root.geometry("620x320")
-        self.root.minsize(620, 320)
+        self.root.title("小车 ROS 键盘控制 — 香橙派模拟")
+        self.root.geometry("720x360")
+        self.root.minsize(720, 360)
 
         top = ttk.Frame(self.root, padding=10)
         top.pack(fill=tk.X)
@@ -206,13 +71,16 @@ class KeyboardController:
         ttk.Label(status, textvariable=self.detail_var).pack(anchor=tk.W)
         ttk.Label(status, textvariable=self.odom_var).pack(anchor=tk.W)
         ttk.Label(status, textvariable=self.imu_var).pack(anchor=tk.W)
+        ttk.Label(status, textvariable=self.result_var).pack(anchor=tk.W)
 
         keys = ttk.LabelFrame(self.root, text="控制键", padding=10)
         keys.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
         ttk.Label(
             keys,
-            text="W 前进（按住）    S 后退（按住）    A 左转90°    D 右转90°\n"
-                 "空格：停车    R：重连并使能    Esc/Q：停车、解除使能并退出",
+            text="W/S 前进后退    A/D 半速持续左右转（按一下生效，松键不停）\n"
+                 "J/L 单次左/右转90°，等待动作结果；切换W/S可中断转向\n"
+                 "空格：停车    R：重连并使能    Esc/Q：停车并退出\n"
+                 "电脑测试保护：切出窗口主动STOP；断线/强杀进程不能保证停车",
             justify=tk.LEFT,
         ).pack(anchor=tk.W)
         self.root.bind("<KeyPress>", self._key_down)
@@ -328,6 +196,15 @@ class KeyboardController:
             self.detail_var.set(
                 f"系统：state={state} saturated={saturated} fault={fault} errors={errors}"
             )
+            if state != 2 or fault:
+                self.ready = False
+        elif message_type == MSG_MOTION_RESULT and len(payload) == 11:
+            result = decode_motion_result(payload)
+            name = {0: "完成", 1: "被打断", 2: "IMU不可用"}.get(result["result"], "未知")
+            self.result_var.set(
+                f"动作结果：action={result['action']}，{name}；"
+                f"实际yaw={result['final_yaw_rad']:.3f}，目标={result['target_yaw_rad']:.3f} rad"
+            )
 
     def _send_motion(self, action: int) -> None:
         if self.transport is None or not self.transport.connected:
@@ -339,21 +216,25 @@ class KeyboardController:
         try:
             self.transport.send(
                 MSG_MOTION_ACTION,
-                motion_payload(action, 1 if action in (ACTION_TURN_LEFT, ACTION_TURN_RIGHT) else 0)
+                motion_payload(
+                    action,
+                    1 if action in (ACTION_TURN_LEFT, ACTION_TURN_RIGHT) else 0,
+                    ROTATION_SPEED_MMPS if action in (ACTION_ROTATE_LEFT, ACTION_ROTATE_RIGHT) else 0,
+                )
             )
             self.status_var.set({
-                ACTION_FORWARD: "前进中（150 mm/s）",
-                ACTION_BACKWARD: "后退中（150 mm/s）",
+                ACTION_FORWARD: "已发持续前进（150 mm/s，松键不停）",
+                ACTION_BACKWARD: "已发持续后退（150 mm/s，松键不停）",
                 ACTION_TURN_LEFT: "左转90°",
                 ACTION_TURN_RIGHT: "右转90°",
+                ACTION_ROTATE_LEFT: "已发半速持续左转（75 mm/s，空格STOP）",
+                ACTION_ROTATE_RIGHT: "已发半速持续右转（75 mm/s，空格STOP）",
                 ACTION_STOP: "停车",
             }[action])
         except Exception as exc:
             self.status_var.set(f"发送失败：{exc}")
 
     def stop(self) -> None:
-        self.pressed.discard("w")
-        self.pressed.discard("s")
         self._send_motion(ACTION_STOP)
 
     def disarm(self) -> None:
@@ -378,8 +259,12 @@ class KeyboardController:
         elif key == "s":
             self._send_motion(ACTION_BACKWARD)
         elif key == "a":
-            self._send_motion(ACTION_TURN_LEFT)
+            self._send_motion(ACTION_ROTATE_LEFT)
         elif key == "d":
+            self._send_motion(ACTION_ROTATE_RIGHT)
+        elif key == "j":
+            self._send_motion(ACTION_TURN_LEFT)
+        elif key == "l":
             self._send_motion(ACTION_TURN_RIGHT)
         elif key == "space":
             self.stop()
@@ -390,10 +275,9 @@ class KeyboardController:
             self.close()
 
     def _key_up(self, event) -> None:
+        # Same state-setting semantics as Orange Pi: release never sends STOP.
         key = event.keysym.lower()
         self.pressed.discard(key)
-        if key in ("w", "s"):
-            self.stop()
 
     def _focus_out(self, event) -> None:
         # Give focus time to move between our widgets before checking the window.

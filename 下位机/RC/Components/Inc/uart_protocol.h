@@ -21,6 +21,7 @@ typedef enum {
   UART_MSG_MOTION_ACTION = 0x13,      /* 主机 -> MCU：WASD离散动作。 */
   UART_MSG_ACK = 0x80,                /* MCU -> 主机：管理命令结果。 */
   UART_MSG_HELLO_INFO = 0x81,         /* MCU -> 主机：协议、能力和状态信息。 */
+  UART_MSG_MOTION_RESULT = 0x94,      /* MCU -> 主机：有限动作终态，11字节。 */
   UART_MSG_ODOM_STATE = 0x90,         /* MCU -> 主机：编码器/融合里程计。 */
   UART_MSG_IMU_STATE = 0x91,          /* MCU -> 主机：IMU 和姿态状态。 */
   UART_MSG_IMU_DEBUG = 0x92,          /* MCU -> 主机：不可导航的惯性调试量。 */
