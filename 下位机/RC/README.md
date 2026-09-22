@@ -22,7 +22,7 @@
 | USART3备用串口 | 已初始化，未绑定ROS | PD8 TX、PD9 RX |
 | USART2 ROS二进制通信 | 已实现 | Link/COM9，PD5 TX、PD6 RX、921600 8N1、中断收发 |
 | UART4语音模块 | 已实现 | PC10 TX、9600 8N1、单向发送，`Speaker_Speak()` |
-| UART5辅助串口 | 已初始化、业务待绑定 | PC12 TX、PD2 RX、115200 8N1、轮询接口 |
+| UART5辅助串口 | RFID基础读卡已绑定 | PC12 TX、PD2 RX、115200 8N1；中断接收、协议解析和基础读卡流程已实现 |
 | 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
 | 远程动作状态机 | 已实现 | 上电校准后接受WASD动作、STOP和K2急停 |
 | 双轮PID与AT8236驱动 | 已绑定 | 两片单通道AT8236；TIM1四路20kHz PWM，PA8～PA11 |
@@ -31,7 +31,7 @@
 | SSD1306状态显示 | 已绑定 | I2C1：PB8/PB9，7位地址0x3C，目标400kHz |
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
 | 喇叭/语音模块 | 已实现 | UART4：PC10 TX，9600 8N1；播放接口为`Speaker_Speak()` |
-| UID读卡器 | 后续扩展 | 当前没有型号、接口、引脚或驱动 |
+| UID读卡器 | 基础功能已实现 | UART5接入TypeA读卡器，可读取UID并认证后读取Sector 0 / Block 1；完整状态机和调试上报待办 |
 
 电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
@@ -109,6 +109,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | `KeyTask` | BelowNormal | 10ms | K1/K2消抖及物理停止 |
 | `DisplayTask` | BelowNormal | 100ms | OLED状态刷新 |
 | `CommTxTask` | Low | 5ms | ACK、状态和传感器数据上报 |
+| `RfidTask` | BelowNormal | 5ms | UART5读卡器收发、寻卡、认证、Block 1读取和数据解码 |
 | `HeartbeatTask` | Idle | 500ms | 翻转LED0 |
 
 ## 引脚
@@ -276,6 +277,8 @@ gcc -std=c11 -Wall -Wextra -Werror `
 ## 已知限制
 
 - RK3588侧ROS 2串口桥接节点不在本仓库中，需要按照`UART_PROTOCOL.md`实现。
+- RFID当前已完成UART5底层驱动、读卡器协议解析、TypeA UID解码以及Sector 0 / Block 1的认证读取流程；后续需要将基础流程整理为完整状态机，补充失败重试、卡移除和状态管理。
+- 后续使用调试串口将单片机读卡状态输出到电脑串口接收设备，当前暂不实现。
 - 电机、编码器、IMU和OLED均已按本文档分配；若PCB网络不同，必须同步修改`.ioc`、HAL MSP和BSP绑定。
 - 机械参数为零时不会验收距离、速度和转角精度。
 - AT8236当前按不带`nFAULT`的型号实现；如果实物为AT8236N，应另行分配故障输入并增加外部上拉。

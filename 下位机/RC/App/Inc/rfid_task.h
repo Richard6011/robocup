@@ -1,0 +1,23 @@
+#ifndef RFID_TASK_H
+#define RFID_TASK_H
+
+#include <stdint.h>
+
+typedef struct {
+  uint8_t uid[10];
+  uint8_t uid_length;
+  uint8_t atqa[2];
+  uint8_t sak;
+  uint8_t block1[16];
+  uint8_t uid_valid;
+  uint8_t block_valid;
+  uint8_t checkpoint_id;
+  uint32_t timestamp_ms;
+} RfidCardInfo;
+
+void RfidTask(void *argument);
+uint8_t RfidTask_GetLastCard(RfidCardInfo *card);
+uint32_t RfidTask_RxErrorCount(void);
+uint32_t RfidTask_FrameErrorCount(void);
+
+#endif

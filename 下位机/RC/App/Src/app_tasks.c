@@ -25,6 +25,7 @@
 #include "odometry_estimator.h"
 #include "peripherals_bsp.h"
 #include "remote_control.h"
+#include "rfid_task.h"
 #include "ros_link.h"
 #include "ros_uart_bsp.h"
 #include "ssd1306.h"
@@ -58,6 +59,7 @@ void ImuTask(void *argument);
 void KeyTask(void *argument);
 void DisplayTask(void *argument);
 void CommTxTask(void *argument);
+void RfidTask(void *argument);
 
 static uint32_t now_ms(void);
 static uint64_t now_us(void);
@@ -467,6 +469,7 @@ void AppTasks_Init(void) {
   static const osThreadAttr_t key_attr = {"KeyTask", 0U, 0, 0U, 0, 768U, osPriorityBelowNormal, 0U, 0U};
   static const osThreadAttr_t display_attr = {"DisplayTask", 0U, 0, 0U, 0, 1280U, osPriorityBelowNormal, 0U, 0U};
   static const osThreadAttr_t tx_attr = {"CommTxTask", 0U, 0, 0U, 0, 1536U, osPriorityLow, 0U, 0U};
+  static const osThreadAttr_t rfid_attr = {"RfidTask", 0U, 0, 0U, 0, 1024U, osPriorityBelowNormal, 0U, 0U};
   static const MotorControlConfig motor_config = {
       1200.0F, 200.0F, 0.0F, 2700.0F, 800.0F, 0.0F, 1.0F,
       600.0F, 1000.0F, 0.8F, 0, 530.0F, 520.0F};
@@ -500,6 +503,7 @@ void AppTasks_Init(void) {
   (void)osThreadNew(KeyTask, 0, &key_attr);
   (void)osThreadNew(DisplayTask, 0, &display_attr);
   s_comm_tx_task = osThreadNew(CommTxTask, 0, &tx_attr);
+  (void)osThreadNew(RfidTask, 0, &rfid_attr);
 }
 
 void vApplicationMallocFailedHook(void) {

@@ -3,7 +3,6 @@
 
 #include <string.h>
 
-#include "stm32h7xx_hal.h"
 #include "usart.h"
 
 /* HAL每次中断接收使用的单字节临时缓冲。 */
