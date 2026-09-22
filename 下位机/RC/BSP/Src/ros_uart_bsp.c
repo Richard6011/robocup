@@ -5,6 +5,7 @@
 
 #include "app_tasks.h"
 #include "car_config.h"
+#include "rfid_uart_bsp.h"
 #include "usart.h"
 #include "uart_protocol.h"
 
@@ -71,6 +72,10 @@ uint32_t RosUartBsp_RxOverflowCount(void) { return s_overflow_count; }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
   uint32_t next;
+  if (huart->Instance == UART5) {
+    RfidUartBsp_OnRxCompleteFromISR();
+    return;
+  }
   if (huart->Instance != USART2) return;
   next = (s_rx_head + 1U) % sizeof(s_rx_buffer);
   if (next == s_rx_tail) {
@@ -94,6 +99,10 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+  if (huart->Instance == UART5) {
+    RfidUartBsp_OnErrorFromISR();
+    return;
+  }
   if (huart->Instance != USART2) return;
   s_rx_restart_required = 1U;
   ++s_overflow_count;
