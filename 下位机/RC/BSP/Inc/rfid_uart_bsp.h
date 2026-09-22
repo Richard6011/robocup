@@ -7,7 +7,7 @@
 /* UART5读卡器底层接收缓冲大小，协议层只需要读取连续字节流。 */
 #define RFID_UART_BSP_RX_BUFFER_SIZE 128U
 
-/* 启动PC12/PD2、115200 8N1的中断接收。 */
+/* 启动PC12/PD2的中断接收。 */
 uint8_t RfidUartBsp_Start(void);
 void RfidUartBsp_Stop(void);
 
