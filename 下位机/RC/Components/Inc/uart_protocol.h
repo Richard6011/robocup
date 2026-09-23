@@ -25,7 +25,8 @@ typedef enum {
   UART_MSG_ODOM_STATE = 0x90,         /* MCU -> 主机：编码器/融合里程计。 */
   UART_MSG_IMU_STATE = 0x91,          /* MCU -> 主机：IMU 和姿态状态。 */
   UART_MSG_IMU_DEBUG = 0x92,          /* MCU -> 主机：不可导航的惯性调试量。 */
-  UART_MSG_SYSTEM_STATUS = 0x93       /* MCU -> 主机：状态、统计和故障码。 */
+  UART_MSG_SYSTEM_STATUS = 0x93,      /* MCU -> 主机：状态、统计和故障码。 */
+  UART_MSG_RFID_CARD = 0x95           /* MCU -> 主机：读卡结果，3 字节。 */
 } UartMessageType;
 
 typedef enum {

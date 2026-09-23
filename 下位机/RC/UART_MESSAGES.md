@@ -28,6 +28,7 @@
 | `0x91` | `IMU_STATE` | MCU→主机 | 29 | 200 Hz |
 | `0x92` | `IMU_DEBUG` | MCU→主机 | 21 | 20 Hz，可丢弃 |
 | `0x93` | `SYSTEM_STATUS` | MCU→主机 | 7 | 10 Hz |
+| `0x95` | `RFID_CARD` | MCU→主机 | 3 | 10 Hz |
 
 ## 3. 主机发送给 MCU
 
@@ -263,6 +264,18 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 
 `0` 为 `FAULT_NONE`；`13` 为 `FAULT_COMM_TIMEOUT`；`14` 为 `FAULT_PROTOCOL`；`15` 为 `FAULT_INVALID_COMMAND`；`16` 为 `FAULT_UART_RX_OVERFLOW`。其余枚举见 `Components/Inc/car_types.h`，上位机遇到未知值应保留原数值并显示为未知故障。
 
+### 4.7 `RFID_CARD`（`0x95`，3 字节）
+
+UART5 读卡任务已经解析出的结果。本帧无 ACK。未 ARM 也发送。卡号是扇区 0、Block 1 的第 0 字节，有效巡逻点为 `0x01`–`0x0C`。
+
+| 偏移 | 长度 | 类型 | 字段 | 说明 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `present` | `1` 当前有卡，`0` 无卡 |
+| 1 | 1 | `uint8` | `card_number` | 无卡时为 0 |
+| 2 | 1 | `uint8` | `generation` | 新的一次有效识别才加 1，`uint8` 回绕 |
+
+`present==1` 且 `card_number` 在 1–12，并且当前没有握着有效卡，或卡号与上次不同时，`generation` 加 1。同一张有效卡一直在场上时不变。`present==1` 且卡号为 0（认证未完成或字节无效）时不加，也不清除正在握着的卡。`present==0` 只表示离开，不加世代号。上位机用世代号变化识别一次新的到达，本帧不播报、不计分。
+
 ## 5. 典型时序
 
 ### 5.1 建链和控制
@@ -295,6 +308,7 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 ```text
 已排队 ACK / HELLO_INFO
     > SYSTEM_STATUS
+    > RFID_CARD
     > ODOM_STATE
     > IMU_STATE
     > IMU_DEBUG
@@ -305,7 +319,7 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 ## 7. 上位机解析清单
 
 1. 检查帧头、长度和 CRC8。
-2. 按 TYPE 检查精确 Payload 长度：HELLO 7、ODOM 21、IMU 29、IMU_DEBUG 21、STATUS 7。
+2. 按 TYPE 检查精确 Payload 长度：HELLO 7、ODOM 21、IMU 29、IMU_DEBUG 21、STATUS 7、RFID_CARD 3。
 3. 采用小端序读取整数和 float32，并拒绝控制 Payload 中的 NaN/Inf。
 4. 未知 TYPE 的合法帧返回/记录 `ACK_UNSUPPORTED`；未知状态枚举和能力位保留原值。
 5. 只接受消息总览中定义的当前消息 ID；其他 ID 按未知类型处理。

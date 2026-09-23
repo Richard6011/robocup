@@ -386,10 +386,10 @@ void DisplayTask(void *argument) {
 }
 
 void CommTxTask(void *argument) {
-  /* 发送优先级：ACK/管理响应 > 状态 > 里程计 > IMU > 调试。
+  /* 发送优先级：ACK/管理响应 > 状态 > 读卡 > 里程计 > IMU > 调试。
    * 故障码由 SYSTEM_STATUS 周期携带，避免维护独立事件帧。 */
   uint8_t encoded[UART_PROTOCOL_MAX_FRAME_SIZE];
-  uint64_t last_status = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
+  uint64_t last_status = 0U, last_rfid = 0U, last_odom = 0U, last_imu = 0U, last_debug = 0U;
   uint8_t retry_pending = 0U;
   size_t retry_length = 0U;
   (void)argument;
@@ -420,6 +420,9 @@ void CommTxTask(void *argument) {
       built = RosLink_BuildStatus(&snapshot, current, RosUartBsp_RxOverflowCount(),
                                   encoded, sizeof(encoded), &length);
       last_status = current;
+    } else if (current - last_rfid >= 100000ULL) {
+      built = RosLink_BuildRfidCard(current, encoded, sizeof(encoded), &length);
+      last_rfid = current;
     } else if (current - last_odom >= 20000ULL) {
       built = RosLink_BuildOdometry(&snapshot, current, encoded, sizeof(encoded), &length);
       last_odom = current;
