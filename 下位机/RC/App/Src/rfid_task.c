@@ -79,12 +79,7 @@ static uint8_t send_read_block(uint8_t index) {
   return send_command(index, RFID_PROTOCOL_CMD_READ_CLASS, &block, 1U);
 }
 
-static uint8_t send_halt(uint8_t index) {
-  /* 读卡完成后主动结束当前卡片会话，下一轮寻卡才能稳定重新开始。 */
-  return send_command(index, RFID_PROTOCOL_CMD_HALT, 0, 0U);
-}
-
-static void finish_halt(RfidTaskState *state, uint32_t *next_poll) {
+static void finish_read(RfidTaskState *state, uint32_t *next_poll) {
   if ((state == 0) || (next_poll == 0)) return;
   *next_poll = now_ms() + RFID_TASK_POLL_PERIOD_MS;
   set_state(state, RFID_TASK_STATE_CARD_PRESENT);
@@ -242,19 +237,11 @@ static void handle_frame(const RfidProtocolFrame *frame, RfidTaskState *state,
         RfidProtocol_DecodeClassicBlock(frame, block)) {
       remember_block(block);
       *retry_count = 0U;
-      *pending_index = (*next_index)++;
-      if (send_halt(*pending_index) != 0U) {
-        *deadline_ms = now_ms() + RFID_TASK_RESPONSE_TIMEOUT_MS;
-        set_state(state, RFID_TASK_STATE_WAIT_HALT);
-      } else {
-        finish_halt(state, next_poll);
-      }
+      /* 不在自动轮询中发送HALT，避免模块进入无法被0x26重新发现的状态。 */
+      finish_read(state, next_poll);
     } else {
       schedule_retry(state, deadline_ms, retry_count, "READ_RESPONSE");
     }
-  } else if (*state == RFID_TASK_STATE_WAIT_HALT) {
-    if (frame->command == RFID_PROTOCOL_CMD_HALT)
-      finish_halt(state, next_poll);
   }
 }
 
@@ -312,15 +299,11 @@ void RfidTask(void *argument) {
     now = now_ms();
     if (((state == RFID_TASK_STATE_WAIT_REQUEST) ||
          (state == RFID_TASK_STATE_WAIT_AUTH) ||
-         (state == RFID_TASK_STATE_WAIT_READ) ||
-         (state == RFID_TASK_STATE_WAIT_HALT)) &&
+         (state == RFID_TASK_STATE_WAIT_READ)) &&
         ((int32_t)(now - deadline_ms) >= 0)) {
       if (state == RFID_TASK_STATE_WAIT_REQUEST) {
         update_card_absence();
         schedule_retry(&state, &deadline_ms, &retry_count, "TIMEOUT");
-      } else if (state == RFID_TASK_STATE_WAIT_HALT) {
-        /* 读卡已成功，Halt无响应时也要继续轮询，避免卡状态机被卡死。 */
-        finish_halt(&state, &next_poll);
       } else {
         schedule_retry(&state, &deadline_ms, &retry_count, "TIMEOUT");
       }
