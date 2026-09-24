@@ -6,7 +6,7 @@
 
 当前没有完整原理图和连接器定义，因此本文档只能确认软件配置和预期连接方向，不能替代原理图、PCB 走线和实物测量。
 
-2026-09-19 更新：ROS主链路已迁到 USART2 PD5/PD6，经现有 Link / COM9；ASCII调参停用，USART3不再承载ROS。下文旧DMA分配仍保留初始化，但不用于当前ROS收发。
+2026-09-24 更新：ROS主链路已迁到 USART2 PD5/PD6，经现有 Link / COM9；ASCII调参停用，USART3现用于RFID状态输出。下文旧DMA分配仍保留初始化，但RFID状态日志使用任务上下文中的阻塞发送。
 
 ## 1. 当前已分配引脚
 
@@ -20,8 +20,8 @@
 | `PD5` | `USART2_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | ROS二进制遥测 TX，经Link，921600 8N1 | 已实现 |
 | `PD6` | `USART2_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | ROS二进制命令 RX，经Link，921600 8N1 | 已实现 |
 | `PC10` | `UART4_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 语音模块 RX；9600 8N1，单向发送 | 已实现 |
-| `PC12` | `UART5_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | RFID读卡器TX，115200 8N1 | 已实现 |
-| `PD2` | `UART5_RX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输入 | RFID读卡器RX，115200 8N1 | 已实现 |
+| `PC12` | `UART5_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 连接RFID读卡器RX，115200 8N1 | 已实现 |
+| `PD2` | `UART5_RX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输入 | 连接RFID读卡器TX，115200 8N1 | 已实现 |
 | `PA13` | `SWDIO` | SWD 专用复用 | 由调试器管理 | 双向调试数据 | 连接 ST-LINK/J-LINK SWDIO | 保留 |
 | `PA14` | `SWCLK` | SWD 专用复用 | 由调试器管理 | 调试时钟输入 | 连接 ST-LINK/J-LINK SWCLK | 保留 |
 | `PH0` | `RCC_OSC_IN` | HSE 外部晶振输入 | 由 RCC 管理 | 晶振输入 | 25 MHz 外部晶振 OSC_IN 端 | 已统一为 HSE |
@@ -96,7 +96,7 @@
 | UART4 | `PC10` | — | 9600、8N1、无流控 | `huart4`，只发送语音播放帧，`Speaker_Speak()`调用 |
 | UART5 | `PC12` | `PD2` | 115200、8N1、无流控 | `huart5`，RFID读卡器中断接收和阻塞发送 |
 
-USART2和UART5使用独立外设；USART2由ROS任务收发二进制协议，UART5由RFID任务完成中断接收、寻卡、认证和Block 1读取。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。USART2/UART5连接要求为3.3V TTL、TX/RX交叉、GND共地；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
+USART2和UART5使用独立外设；USART2由ROS任务收发二进制协议，UART5由RFID任务完成中断接收、寻卡、认证和Block 1读取。RFID任务上电自动启动，读卡成功后不发送HALT，以保持当前模块的连续寻卡稳定性。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。USART2/UART5连接要求为3.3V TTL、TX/RX交叉、GND共地；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
 
 语音帧固定为`AA 07 02 ID_H ID_L SUM8`，总长6字节；`SUM8`为前5字节求和的低8位。当前`Audioname_t`仅允许`ARRIVE_1`～`ARRIVE_12`，非法编号不会发送。
 
@@ -229,8 +229,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 | 外设 | 预计信号 | 当前引脚 | 当前代码状态 |
 |---|---|---|---|
 | 8 路循迹 ADC | `S0～S7` | 未分配 | `CAR_HW_LINE_ADC_BOUND=0`，ADC HAL 未启用，运行时不启动 ADC DMA |
-| UID读卡器 | 取决于模块接口 | 未分配 | 后续扩展 |
-| UID 读卡器 | 取决于模块接口 | 未分配 | 后续扩展 |
+| 读卡器调试输入 | — | `PD9` | USART3 RX已初始化但当前不接收调试命令 |
 
 当前已确认的业务GPIO还包括SSD1306的`PB8/PB9`、ICM42688的`PA4～PA7/PE10`、电机PWM的`PA8～PA11`以及编码器的`PA15/PB3/PC6/PC7`；其他已列资源属于SWD、时钟或W25QXX保留。
 
@@ -266,7 +265,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - [ ] 测量 PA1 复位和初始化后的电平，确认 LED 低电平点亮。
 - [ ] 测量 K1/K2 释放为高、按下为低。
 - [ ] 确认 USB-UART 为 3.3 V TTL、TX/RX 交叉、GND 共地。
-- [ ] 分别短接PD5/PD6和PC12/PD2进行115200回环测试；UART4连接语音模块RX并检查9600波形和6字节播放帧。
+- [ ] 分别短接PD5/PD6进行921600回环测试；连接读卡器到PC12/PD2并确认115200返回帧；UART4连接语音模块RX并检查9600波形和6字节播放帧。
 - [ ] 确认 PB2、PB6、PD11、PD12、PD13、PE2 未被新功能占用。
 - [ ] 找到 W25QXX CS 并确认上电默认无效。
 - [ ] 确认 25 MHz HSE 晶振起振，测量或通过 `HSERDY` 确认就绪。

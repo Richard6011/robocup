@@ -31,7 +31,7 @@
 | SSD1306状态显示 | 已绑定 | I2C1：PB8/PB9，7位地址0x3C，目标400kHz |
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
 | 喇叭/语音模块 | 已实现 | UART4：PC10 TX，9600 8N1；播放接口为`Speaker_Speak()` |
-| UID读卡器 | 状态机已实现 | UART5接入TypeA读卡器，自动寻卡、认证、读取Sector 0 / Block 1，并通过USART3输出状态 |
+| UID读卡器 | 已实现 | UART5接入TypeA读卡器，自动寻卡、认证、读取Sector 0 / Block 1，并通过USART3输出状态 |
 
 电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
@@ -95,7 +95,7 @@ Config/      周期、限值、底盘参数和硬件绑定开关
 Tests/       便携算法测试和协议黄金向量生成器
 ```
 
-CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。ROS链路使用USART2中断收发及静态环形缓冲；USART3保留DMA初始化，但由RFID任务使用阻塞发送输出ASCII调试信息。
+CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。ROS链路使用USART2中断收发及静态环形缓冲；RFID任务使用UART5中断接收和USART3阻塞发送输出ASCII调试信息。
 
 ## FreeRTOS任务
 
@@ -109,7 +109,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | `KeyTask` | BelowNormal | 10ms | K1/K2消抖及物理停止 |
 | `DisplayTask` | BelowNormal | 100ms | OLED状态刷新 |
 | `CommTxTask` | Low | 5ms | ACK、状态和传感器数据上报 |
-| `RfidTask` | BelowNormal | 5ms | UART5读卡器收发、寻卡、认证、Block 1读取和数据解码 |
+| `RfidTask` | BelowNormal | 5ms | UART5读卡器收发、寻卡、认证、Block 1读取、数据解码和状态缓存 |
 | `HeartbeatTask` | Idle | 500ms | 翻转LED0 |
 
 ## 引脚
@@ -156,6 +156,29 @@ AA 07 02 ID_H ID_L SUM8
 ```
 
 其中`SUM8`为前5个字节求和的低8位。当前注册的音频枚举为`ARRIVE_1`～`ARRIVE_12`；越界编号、UART忙或HAL发送失败时函数返回`false`。语音模块连接为`PC10 -> 模块RX`，模块不向MCU回传数据。
+
+### RFID读卡器
+
+RFID读卡器通过UART5连接，参数为115200、8N1、无硬件流控：`PC12`为MCU TX，连接读卡器RX；`PD2`为MCU RX，连接读卡器TX。读卡任务上电自动启动，按“寻卡 → 认证 → 读取Sector 0 / Block 1”的顺序轮询TypeA卡片。为避免当前模块执行`HALT`后无法被下一轮`0x26`寻卡稳定发现，自动流程不发送HALT。
+
+通过USART3可观察简化状态文本，参数为921600、8N1，输出示例：
+
+```text
+RFID READY
+CARD UID=56:B8:CC:89 DATA=9
+NO CARD
+```
+
+其他任务如需读取卡号，包含`rfid_task.h`后调用：
+
+```c
+uint8_t card_number;
+if (RfidTask_GetLastCard(&card_number)) {
+    /* 当前有卡，card_number为Block 1第一个字节解析出的卡号。 */
+}
+```
+
+接口返回值表示当前是否有卡，输出参数返回卡号；UID、ATQA和SAK等底层字段不对上层开放。
 
 SSD1306 的 SCL/SDA 必须各自通过约 2.2～4.7kΩ 电阻上拉到 3.3V；MCU 内部上拉只用于改善空闲状态，不能替代外部上拉。ICM42688 使用 3.3V 逻辑，SPI1 在初始化阶段约 1.875MHz，通过 WHO_AM_I 和配置回读后切换到约 7.5MHz。
 
@@ -283,4 +306,4 @@ gcc -std=c11 -Wall -Wextra -Werror `
 - 机械参数为零时不会验收距离、速度和转角精度。
 - AT8236当前按不带`nFAULT`的型号实现；如果实物为AT8236N，应另行分配故障输入并增加外部上拉。
 - 第一版不使用IWDG。
-- 8路循迹和UID读卡器当前不参与运行；UART4语音模块可由`Speaker_Speak()`调用。
+- 8路循迹当前不参与运行；RFID读卡器任务已自动启动，UART4语音模块可由`Speaker_Speak()`调用，但读卡状态到语音播报的业务联动尚未接入。

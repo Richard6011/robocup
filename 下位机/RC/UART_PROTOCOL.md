@@ -18,7 +18,7 @@
 
 两端必须共地。不得把 RS-232 电平直接接入 MCU，也不得让 5 V TTL TX 直接驱动 PD6。使用 USB-UART 转换器时，应选择 3.3 V 逻辑电平并确认转换器 TX/RX 交叉连接。
 
-本协议现绑定 USART2（PD5/PD6），复用原调参使用的 Link / COM9，波特率仍为921600。原UART2 ASCII调参任务已停用，避免混合数据流；USART3（PD8/PD9）仅保留初始化。UART5备用，UART4仍为语音模块专用。协议帧格式、命令ID和Payload未变。
+本协议现绑定 USART2（PD5/PD6），复用原调参使用的 Link / COM9，波特率仍为921600。原UART2 ASCII调参任务已停用，避免混合数据流；USART3（PD8/PD9）由RFID任务用于状态文本输出，不属于本二进制协议。UART5由RFID任务连接读卡器，UART4仍为语音模块专用。协议帧格式、命令ID和Payload未变。
 
 ## 2. 帧格式
 

@@ -155,7 +155,7 @@ PH0/PH1按无源25MHz外部晶振配置，`HSE_VALUE=25000000`，PLL为`M=5、N=
 
 ROS协议详见 [UART_PROTOCOL.md](UART_PROTOCOL.md) 和 [UART_MESSAGES.md](UART_MESSAGES.md)，使用USART2。RFID调试串口为USART3，PD8 TX、PD9 RX、921600、8N1、3.3V TTL，输出ASCII状态文本。
 
-USART2使用PD5/PD6承载ROS链路，UART5使用PC12/PD2连接RFID读卡器并通过中断接收，均为115200、8N1、无流控；USART3使用PD8/PD9输出RFID状态调试文本，UART4为语音模块专用口，PC10 TX、9600、8N1、只发不收，调用`Speaker_Speak()`发送播放帧。UART5上板时应验证读卡器返回帧，USART3应连接3.3V USB-TTL设备查看状态；UART4应接语音模块RX并用逻辑分析仪检查帧。
+USART2使用PD5/PD6承载ROS链路，参数为921600、8N1；UART5使用PC12/PD2连接RFID读卡器，参数为115200、8N1、无流控，并通过中断接收；USART3使用PD8/PD9输出RFID状态调试文本，参数为921600、8N1；UART4为语音模块专用口，PC10 TX、9600、8N1、只发不收，调用`Speaker_Speak()`发送播放帧。RFID任务上电自动启动，执行寻卡、认证和Block 1读取，不在自动流程中发送HALT。UART5上板时应验证读卡器返回帧，USART3应连接3.3V USB-TTL设备查看`RFID READY`、`CARD UID=... DATA=...`和`NO CARD`状态；UART4应接语音模块RX并用逻辑分析仪检查帧。
 
 - 确认TX/RX交叉、GND共地、USB-TTL为3.3V逻辑，不能直接接RS-232或5V TX。
 - HELLO后检查`HELLO_INFO.capabilities`与实际绑定宏一致。
@@ -221,7 +221,7 @@ IMU和OLED任务支持运行期重试；TIM1/TIM2/TIM3初始化在启动阶段�
 | 8路循迹ADC | `CAR_HW_LINE_ADC_BOUND=0`，不启动ADC和LineTask | 8路具体引脚、顺序、极性、供电、电压范围、ADC采样时间和DMA触发定时器 |
 | W25QXX | 六个引脚永久保留，不初始化 | 原理图中的CS/CLK/IO0～IO3对应关系和CS无效电平 |
 | AT8236N故障脚 | 未实现 | `nFAULT`引脚、外部上拉、EXTI/轮询策略和故障码路径 |
-| UID读卡器 | 未分配 | 接口类型、供电、电平和通信协议 |
+| RFID读卡器 | 已实现 | 实测连续读卡稳定性、卡号与语音播报联动 |
 | IWDG | 第一版未启用 | 复位策略、任务活性监测和现场复位原因记录 |
 
 ## 12. 推荐验收顺序
