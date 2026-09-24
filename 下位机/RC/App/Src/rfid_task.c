@@ -19,6 +19,19 @@
 #define RFID_TASK_CARD_LOST_TIMEOUT_MS 1200U
 #define RFID_TASK_MAX_RETRIES 3U
 
+typedef struct {
+  uint8_t uid[10];
+  uint8_t uid_length;
+  uint8_t atqa[2];
+  uint8_t sak;
+  uint8_t block1[16];
+  uint8_t uid_valid;
+  uint8_t block_valid;
+  uint8_t card_present;
+  uint8_t checkpoint_id;
+  uint32_t timestamp_ms;
+} RfidCardInfo;
+
 static RfidCardInfo s_last_card;
 static volatile RfidTaskState s_state = RFID_TASK_STATE_STARTUP;
 static volatile uint32_t s_rx_error_count;
@@ -335,13 +348,16 @@ void RfidTask(void *argument) {
   }
 }
 
-uint8_t RfidTask_GetLastCard(RfidCardInfo *card) {
+uint8_t RfidTask_GetLastCard(uint8_t *card_number) {
   int32_t lock_state;
-  if (card == 0) return 0U;
+  uint8_t card_valid;
+
+  if (card_number == 0) return 0U;
   lock_state = osKernelLock();
-  memcpy(card, &s_last_card, sizeof(*card));
+  *card_number = s_last_card.checkpoint_id;
+  card_valid = (s_last_card.card_present != 0U);
   (void)osKernelRestoreLock(lock_state);
-  return card->uid_valid;
+  return card_valid;
 }
 
 RfidTaskState RfidTask_GetState(void) { return s_state; }

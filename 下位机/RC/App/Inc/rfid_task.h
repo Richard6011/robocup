@@ -3,19 +3,6 @@
 
 #include <stdint.h>
 
-typedef struct {
-  uint8_t uid[10];
-  uint8_t uid_length;
-  uint8_t atqa[2];
-  uint8_t sak;
-  uint8_t block1[16];
-  uint8_t uid_valid;
-  uint8_t block_valid;
-  uint8_t card_present;
-  uint8_t checkpoint_id;
-  uint32_t timestamp_ms;
-} RfidCardInfo;
-
 typedef enum {
   RFID_TASK_STATE_STARTUP = 0,
   RFID_TASK_STATE_IDLE,
@@ -28,7 +15,8 @@ typedef enum {
 } RfidTaskState;
 
 void RfidTask(void *argument);
-uint8_t RfidTask_GetLastCard(RfidCardInfo *card);
+/* 返回1表示已读到有效卡号，card_number输出Block 1中的卡号。 */
+uint8_t RfidTask_GetLastCard(uint8_t *card_number);
 RfidTaskState RfidTask_GetState(void);
 uint32_t RfidTask_RxErrorCount(void);
 uint32_t RfidTask_FrameErrorCount(void);
