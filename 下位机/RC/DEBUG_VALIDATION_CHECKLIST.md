@@ -153,9 +153,9 @@ PH0/PH1按无源25MHz外部晶振配置，`HSE_VALUE=25000000`，PLL为`M=5、N=
 
 ## 7. UART/ROS 2 联调项目
 
-ROS协议详见 [UART_PROTOCOL.md](UART_PROTOCOL.md) 和 [UART_MESSAGES.md](UART_MESSAGES.md)，使用USART2。RFID调试串口为USART3，PD8 TX、PD9 RX、921600、8N1、3.3V TTL，输出ASCII状态文本。
+ROS协议详见 [UART_PROTOCOL.md](UART_PROTOCOL.md) 和 [UART_MESSAGES.md](UART_MESSAGES.md)，使用USART2。RFID业务仅使用UART5连接读卡器；USART3当前不承担RFID调试输出。
 
-USART2使用PD5/PD6承载ROS链路，参数为921600、8N1；UART5使用PC12/PD2连接RFID读卡器，参数为115200、8N1、无流控，并通过中断接收；USART3使用PD8/PD9输出RFID状态调试文本，参数为921600、8N1；UART4为语音模块专用口，PC10 TX、9600、8N1、只发不收，调用`Speaker_Speak()`发送播放帧。RFID任务上电自动启动，执行寻卡、认证和Block 1读取，不在自动流程中发送HALT。UART5上板时应验证读卡器返回帧，USART3应连接3.3V USB-TTL设备查看`RFID READY`、`CARD UID=... DATA=...`和`NO CARD`状态；UART4应接语音模块RX并用逻辑分析仪检查帧。
+USART2使用PD5/PD6承载ROS链路，参数为921600、8N1；UART5使用PC12/PD2连接RFID读卡器，参数为115200、8N1、无流控，并通过中断接收；USART3当前不承担RFID调试输出；UART4为语音模块专用口，PC10 TX、9600、8N1、只发不收，调用`Speaker_Speak()`发送播放帧。RFID任务上电自动启动，执行寻卡、认证和Block 1读取，不在自动流程中发送HALT。UART5上板时应验证读卡器返回帧；其他任务通过`RfidTask_GetLastCard()`读取当前是否有卡和卡号；UART4应接语音模块RX并用逻辑分析仪检查帧。
 
 - 确认TX/RX交叉、GND共地、USB-TTL为3.3V逻辑，不能直接接RS-232或5V TX。
 - HELLO后检查`HELLO_INFO.capabilities`与实际绑定宏一致。
@@ -174,7 +174,7 @@ USART2使用PD5/PD6承载ROS链路，参数为921600、8N1；UART5使用PC12/PD2
 |---|---|---|
 | 控制周期 | `ControlTask` 10ms，绝对周期延时 | 记录最大执行时间、最大抖动和`FAULT_CONTROL_OVERRUN` |
 | IMU任务 | 5ms，INT1通知，10ms有限兜底 | 观察200Hz数据率和丢中断时的降级行为 |
-| UART中断 | USART3/DMA优先级6，可调用FreeRTOS FromISR接口 | 长时间满速收发，确认无断言和溢出 |
+| UART中断 | USART2/UART5按当前配置工作；USART3/DMA仅保留初始化 | 长时间收发，确认无断言和溢出 |
 | 中断优先级 | `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY=5`，协议/IMU中断为6 | 检查所有调用RTOS API的ISR均不高于优先级5（数值不小于5） |
 | 任务栈 | 各任务768～1536字节 | 周期性读取`uxTaskGetStackHighWaterMark`，保留安全余量 |
 | FreeRTOS堆 | `configTOTAL_HEAP_SIZE=32768` | 记录最大占用，测试所有队列、线程和错误路径 |

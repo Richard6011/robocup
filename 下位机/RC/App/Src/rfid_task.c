@@ -1,12 +1,9 @@
 #include "rfid_task.h"
 
-#include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "cmsis_os2.h"
 #include "monotonic_time.h"
-#include "rfid_debug_uart_bsp.h"
 #include "rfid_protocol.h"
 #include "rfid_uart_bsp.h"
 
@@ -15,9 +12,19 @@
 #define RFID_TASK_RETRY_PERIOD_MS 100U
 #define RFID_TASK_ERROR_RETRY_MS 1000U
 #define RFID_TASK_READ_PERIOD_MS 5U
-#define RFID_TASK_STATUS_PERIOD_MS 500U
 #define RFID_TASK_CARD_LOST_TIMEOUT_MS 1200U
 #define RFID_TASK_MAX_RETRIES 3U
+
+typedef enum {
+  RFID_TASK_STATE_STARTUP = 0,
+  RFID_TASK_STATE_IDLE,
+  RFID_TASK_STATE_WAIT_REQUEST,
+  RFID_TASK_STATE_WAIT_AUTH,
+  RFID_TASK_STATE_WAIT_READ,
+  RFID_TASK_STATE_CARD_PRESENT,
+  RFID_TASK_STATE_RETRY_WAIT,
+  RFID_TASK_STATE_ERROR
+} RfidTaskState;
 
 typedef struct {
   uint8_t uid[10];
@@ -33,31 +40,14 @@ typedef struct {
 } RfidCardInfo;
 
 static RfidCardInfo s_last_card;
-static volatile RfidTaskState s_state = RFID_TASK_STATE_STARTUP;
-static volatile uint32_t s_rx_error_count;
-static volatile uint32_t s_frame_error_count;
 
 static uint32_t now_ms(void) {
   return (uint32_t)(MonotonicTime_NowUs() / 1000ULL);
 }
 
-static void debug_write(const char *format, ...) {
-  char text[160];
-  va_list args;
-  int length;
-
-  va_start(args, format);
-  length = vsnprintf(text, sizeof(text), format, args);
-  va_end(args);
-  if (length <= 0) return;
-  if ((size_t)length >= sizeof(text)) length = (int)sizeof(text) - 1;
-  RfidDebugUart_Write(text, (size_t)length);
-}
-
 static void set_state(RfidTaskState *state, RfidTaskState next) {
   if ((state == 0) || (*state == next)) return;
   *state = next;
-  s_state = next;
 }
 
 static uint8_t send_command(uint8_t index, uint16_t command,
@@ -149,28 +139,6 @@ static void update_card_absence(void) {
     s_last_card.checkpoint_id = 0U;
   }
   (void)osKernelRestoreLock(lock_state);
-}
-
-static void report_card_status(void) {
-  RfidCardInfo card;
-  int32_t lock_state;
-
-  lock_state = osKernelLock();
-  memcpy(&card, &s_last_card, sizeof(card));
-  (void)osKernelRestoreLock(lock_state);
-  if ((card.card_present == 0U) || (card.uid_valid == 0U)) {
-    debug_write("NO CARD\r\n");
-    return;
-  }
-
-  debug_write("CARD UID=");
-  for (uint8_t i = 0U; i < card.uid_length; ++i)
-    debug_write("%02X%s", (unsigned)card.uid[i],
-                (i + 1U == card.uid_length) ? "" : ":");
-  if (card.block_valid != 0U)
-    debug_write(" DATA=%u\r\n", (unsigned)card.checkpoint_id);
-  else
-    debug_write(" DATA=WAIT\r\n");
 }
 
 static void schedule_retry(RfidTaskState *state, uint32_t *deadline_ms,
@@ -267,22 +235,16 @@ void RfidTask(void *argument) {
   uint8_t retry_count = 0U;
   RfidTaskState state = RFID_TASK_STATE_STARTUP;
   uint32_t next_poll = 0U;
-  uint32_t next_status = 0U;
   uint32_t deadline_ms = 0U;
   (void)argument;
 
   memset(&s_last_card, 0, sizeof(s_last_card));
-  RfidDebugUart_Start();
-  debug_write("RFID READY\r\n");
   RfidProtocolParser_Init(&parser);
   if (RfidUartBsp_Start() == 0U) {
-    debug_write("NO DATA\r\n");
-    s_state = RFID_TASK_STATE_ERROR;
     for (;;) (void)osDelay(1000U);
   }
 
   set_state(&state, RFID_TASK_STATE_IDLE);
-  next_status = now_ms() + RFID_TASK_STATUS_PERIOD_MS;
   for (;;) {
     size_t length;
     size_t i;
@@ -293,7 +255,6 @@ void RfidTask(void *argument) {
     do {
       length = RfidUartBsp_Read(bytes, sizeof(bytes), &overflowed);
       if (overflowed != 0U) {
-        ++s_rx_error_count;
         schedule_retry(&state, &deadline_ms, &retry_count, "RX_OVERFLOW");
       }
       for (i = 0U; i < length; ++i) {
@@ -303,7 +264,6 @@ void RfidTask(void *argument) {
           handle_frame(&frame, &state, &pending_index, &next_index,
                        &deadline_ms, &next_poll, &retry_count);
         } else if (parse_result == RFID_PROTOCOL_PARSE_ERROR) {
-          ++s_frame_error_count;
           schedule_retry(&state, &deadline_ms, &retry_count, "FRAME");
         }
       }
@@ -340,10 +300,6 @@ void RfidTask(void *argument) {
       }
       next_poll = now + RFID_TASK_POLL_PERIOD_MS;
     }
-    if ((int32_t)(now - next_status) >= 0) {
-      report_card_status();
-      next_status = now + RFID_TASK_STATUS_PERIOD_MS;
-    }
     (void)osDelay(RFID_TASK_READ_PERIOD_MS);
   }
 }
@@ -359,8 +315,3 @@ uint8_t RfidTask_GetLastCard(uint8_t *card_number) {
   (void)osKernelRestoreLock(lock_state);
   return card_valid;
 }
-
-RfidTaskState RfidTask_GetState(void) { return s_state; }
-
-uint32_t RfidTask_RxErrorCount(void) { return s_rx_error_count; }
-uint32_t RfidTask_FrameErrorCount(void) { return s_frame_error_count; }

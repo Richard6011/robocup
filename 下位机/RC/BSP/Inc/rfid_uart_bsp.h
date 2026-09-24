@@ -18,9 +18,6 @@ size_t RfidUartBsp_Read(uint8_t *data, size_t capacity, uint8_t *overflowed);
 uint8_t RfidUartBsp_Write(const uint8_t *data, size_t length,
                           uint32_t timeout_ms);
 
-/* 返回累计接收错误和缓冲溢出次数。 */
-uint32_t RfidUartBsp_RxOverflowCount(void);
-
 /* 由公共HAL串口回调转发，函数只在UART5中断上下文调用。 */
 void RfidUartBsp_OnRxCompleteFromISR(void);
 void RfidUartBsp_OnErrorFromISR(void);
