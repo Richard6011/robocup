@@ -19,10 +19,10 @@
 |---|---|---|
 | 系统高速时钟 | 已实现 | PH0/PH1连接25MHz HSE，经PLL产生480MHz SYSCLK |
 | FreeRTOS任务与heartbeat | 已实现 | PA1低电平点亮，每500ms翻转 |
-| USART3备用串口 | 已初始化，未绑定ROS | PD8 TX、PD9 RX |
+| USART3调试串口 | RFID状态调试已绑定 | PD8 TX、PD9 RX、921600 8N1，输出ASCII读卡状态 |
 | USART2 ROS二进制通信 | 已实现 | Link/COM9，PD5 TX、PD6 RX、921600 8N1、中断收发 |
 | UART4语音模块 | 已实现 | PC10 TX、9600 8N1、单向发送，`Speaker_Speak()` |
-| UART5辅助串口 | RFID基础读卡已绑定 | PC12 TX、PD2 RX、115200 8N1；中断接收、协议解析和基础读卡流程已实现 |
+| UART5辅助串口 | RFID状态机已绑定 | PC12 TX、PD2 RX、115200 8N1；中断接收、寻卡、认证和Block 1读取 |
 | 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
 | 远程动作状态机 | 已实现 | 上电校准后接受WASD动作、STOP和K2急停 |
 | 双轮PID与AT8236驱动 | 已绑定 | 两片单通道AT8236；TIM1四路20kHz PWM，PA8～PA11 |
@@ -31,7 +31,7 @@
 | SSD1306状态显示 | 已绑定 | I2C1：PB8/PB9，7位地址0x3C，目标400kHz |
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
 | 喇叭/语音模块 | 已实现 | UART4：PC10 TX，9600 8N1；播放接口为`Speaker_Speak()` |
-| UID读卡器 | 基础功能已实现 | UART5接入TypeA读卡器，可读取UID并认证后读取Sector 0 / Block 1；完整状态机和调试上报待办 |
+| UID读卡器 | 状态机已实现 | UART5接入TypeA读卡器，自动寻卡、认证、读取Sector 0 / Block 1，并通过USART3输出状态 |
 
 电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
@@ -95,7 +95,7 @@ Config/      周期、限值、底盘参数和硬件绑定开关
 Tests/       便携算法测试和协议黄金向量生成器
 ```
 
-CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。ROS链路使用USART2中断收发及静态环形缓冲；USART3保留初始化，不再启动ROS DMA。
+CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑位于独立模块。ROS链路使用USART2中断收发及静态环形缓冲；USART3保留DMA初始化，但由RFID任务使用阻塞发送输出ASCII调试信息。
 
 ## FreeRTOS任务
 
@@ -119,13 +119,13 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PA1 | LED0 | 低电平有效，上电先输出高 |
 | PE3 | K1 | 上拉输入，按下为低，本版不触发运动 |
 | PC5 | K2 | 上拉输入，运行中立即停止/故障恢复 |
-| PD8 | USART3_TX | 备用串口，未绑定ROS |
-| PD9 | USART3_RX | 备用串口，未绑定ROS |
+| PD8 | USART3_TX | RFID状态调试输出，921600 8N1 |
+| PD9 | USART3_RX | 保留输入，当前不接收调试命令 |
 | PD5 | USART2_TX | ROS遥测发送，经现有Link，921600 8N1 |
 | PD6 | USART2_RX | ROS命令接收，经现有Link，921600 8N1 |
 | PC10 | UART4_TX | 语音模块发送，9600 8N1，只发不收 |
-| PC12 | UART5_TX | 辅助串口2发送，115200 8N1，业务待绑定 |
-| PD2 | UART5_RX | 辅助串口2接收，115200 8N1，业务待绑定 |
+| PC12 | UART5_TX | RFID读卡器发送，115200 8N1 |
+| PD2 | UART5_RX | RFID读卡器接收，115200 8N1 |
 | PA13/PA14 | SWD | 保留 |
 | PH0/PH1 | 25MHz HSE 外部晶振 | 外部高速时钟，参与 PLL，保留 |
 | PB6/PD12/PD13/PE2/PB2/PD11 | W25QXX | 保留且不复用 |
@@ -145,7 +145,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PC6 | TIM3_CH1 | 右编码器A相，硬件x4计数 |
 | PC7 | TIM3_CH2 | 右编码器B相，硬件x4计数 |
 
-四路串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART2专用于ROS二进制协议，921600 8N1；USART3备用，UART5为115200 8N1辅助串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
+四路串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART2专用于ROS二进制协议，921600 8N1；USART3用于RFID状态ASCII调试输出，921600 8N1；UART5为115200 8N1读卡器串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
 
 ### UART4语音模块
 
@@ -277,8 +277,8 @@ gcc -std=c11 -Wall -Wextra -Werror `
 ## 已知限制
 
 - RK3588侧ROS 2串口桥接节点不在本仓库中，需要按照`UART_PROTOCOL.md`实现。
-- RFID当前已完成UART5底层驱动、读卡器协议解析、TypeA UID解码以及Sector 0 / Block 1的认证读取流程；后续需要将基础流程整理为完整状态机，补充失败重试、卡移除和状态管理。
-- 后续使用调试串口将单片机读卡状态输出到电脑串口接收设备，当前暂不实现。
+- RFID已完成UART5底层驱动、读卡器协议解析、TypeA UID解码、Sector 0 / Block 1认证读取及任务状态机；状态机包含超时重试、错误退避、卡在场和卡移除处理。
+- USART3（PD8 TX、PD9 RX，921600 8N1）在上电后由RFID任务自动输出ASCII状态，可使用3.3V USB-TTL串口设备连接电脑查看。
 - 电机、编码器、IMU和OLED均已按本文档分配；若PCB网络不同，必须同步修改`.ioc`、HAL MSP和BSP绑定。
 - 机械参数为零时不会验收距离、速度和转角精度。
 - AT8236当前按不带`nFAULT`的型号实现；如果实物为AT8236N，应另行分配故障输入并增加外部上拉。

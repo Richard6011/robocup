@@ -153,9 +153,9 @@ PH0/PH1按无源25MHz外部晶振配置，`HSE_VALUE=25000000`，PLL为`M=5、N=
 
 ## 7. UART/ROS 2 联调项目
 
-协议详见 [UART_PROTOCOL.md](UART_PROTOCOL.md) 和 [UART_MESSAGES.md](UART_MESSAGES.md)。当前串口为USART3，PD8 TX、PD9 RX、921600、8N1、3.3V TTL，无序号、无COBS。
+ROS协议详见 [UART_PROTOCOL.md](UART_PROTOCOL.md) 和 [UART_MESSAGES.md](UART_MESSAGES.md)，使用USART2。RFID调试串口为USART3，PD8 TX、PD9 RX、921600、8N1、3.3V TTL，输出ASCII状态文本。
 
-另外保留两个尚未绑定业务的辅助串口：USART2使用PD5/PD6，UART5使用PC12/PD2，均为115200、8N1、无流控，仅支持HAL轮询收发；UART4已改为语音模块专用口，PC10 TX、9600、8N1、只发不收，调用`Speaker_Speak()`发送播放帧。USART2和UART5上板时分别做TX/RX回环测试，UART4应接语音模块RX并用逻辑分析仪检查帧；后续若辅助串口改为中断或DMA模式，必须重新分配DMA Stream、设置符合FreeRTOS要求的中断优先级，并补充接收缓冲和溢出处理。
+USART2使用PD5/PD6承载ROS链路，UART5使用PC12/PD2连接RFID读卡器并通过中断接收，均为115200、8N1、无流控；USART3使用PD8/PD9输出RFID状态调试文本，UART4为语音模块专用口，PC10 TX、9600、8N1、只发不收，调用`Speaker_Speak()`发送播放帧。UART5上板时应验证读卡器返回帧，USART3应连接3.3V USB-TTL设备查看状态；UART4应接语音模块RX并用逻辑分析仪检查帧。
 
 - 确认TX/RX交叉、GND共地、USB-TTL为3.3V逻辑，不能直接接RS-232或5V TX。
 - HELLO后检查`HELLO_INFO.capabilities`与实际绑定宏一致。
