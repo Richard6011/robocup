@@ -245,7 +245,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
-    /* 辅助串口3：PC12=UART5_TX、PD2=UART5_RX，不使用DMA和中断。 */
+    /* 读卡器串口：PC12=UART5_TX、PD2=UART5_RX，使用中断接收。 */
     GPIO_InitStruct.Pin = GPIO_PIN_12;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -255,6 +255,8 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
 
     GPIO_InitStruct.Pin = GPIO_PIN_2;
     HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+    HAL_NVIC_SetPriority(UART5_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(UART5_IRQn);
     return;
   }
 
@@ -328,6 +330,7 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_UART5_CLK_DISABLE();
     HAL_GPIO_DeInit(GPIOC, GPIO_PIN_12);
     HAL_GPIO_DeInit(GPIOD, GPIO_PIN_2);
+    HAL_NVIC_DisableIRQ(UART5_IRQn);
     return;
   }
 
