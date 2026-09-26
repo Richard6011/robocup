@@ -223,7 +223,7 @@ void CommRxTask(void *argument) {
     do {
       length = RosUartBsp_Read(bytes, sizeof(bytes), &overflowed);
       if (overflowed) {
-        /* 溢出或接收错误后命令边界不可信，进入安全故障。 */
+        /* 环形缓冲溢出后命令边界不可信，进入安全故障。线路噪声不锁存。 */
         AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW,
                                            RosUartBsp_RxOverflowCount());
       }
