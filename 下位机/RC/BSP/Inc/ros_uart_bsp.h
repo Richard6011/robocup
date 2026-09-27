@@ -7,7 +7,7 @@
 
 /* 启动PD5/PD6、921600 8N1中断接收。 */
 uint8_t RosUartBsp_Start(void);
-/* 从RX环形缓冲复制字节；overflowed报告溢出或接收错误。 */
+/* 从RX环形缓冲复制字节。overflowed 只在环形缓冲溢出或接收无法重启时置位。 */
 size_t RosUartBsp_Read(uint8_t *data, size_t capacity, uint8_t *overflowed);
 /* 复制到静态缓冲后启动中断发送，返回1表示已启动。 */
 uint8_t RosUartBsp_WriteAsync(const uint8_t *data, size_t length);

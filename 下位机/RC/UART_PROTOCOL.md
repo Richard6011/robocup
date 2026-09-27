@@ -99,6 +99,7 @@ DMA 可以一次交付半帧、多帧或任意字节段，解析器必须跨 DMA
 | `0x91` | `IMU_STATE` | MCU→主机 | 29 | 200 Hz |
 | `0x92` | `IMU_DEBUG` | MCU→主机 | 21 | 20 Hz，可丢弃 |
 | `0x93` | `SYSTEM_STATUS` | MCU→主机 | 7 | 10 Hz |
+| `0x95` | `RFID_CARD` | MCU→主机 | 3 | 10 Hz |
 
 当前消息集合以本表为准。离散动作是 ROS 主控制接口；`CMD_VEL` 仅保留给旧版调试。故障码和故障状态通过 `SYSTEM_STATUS` 周期上报。
 
@@ -227,6 +228,16 @@ result=0完成、1被新命令/STOP/DISARM/故障打断、2运行中IMU不可用
 | 3 | 4 | `uint32` | `communication_errors` | 次 |
 
 该消息采用紧凑的 7 字节布局。`fault_code` 使用 8 位枚举值；当前定义的故障码均不超过 255。`command_saturated` 表示最近一次成功接受的 `CMD_VEL` 是否因速度上限被整体缩放；它不是故障。`communication_errors` 是 MCU 启动以来 `crc_errors`、`format_errors`、接收溢出和发送丢弃次数的汇总值，超过 `uint32` 可表示范围时饱和为 `0xFFFFFFFF`。故障码由该消息周期携带；`remote_state=FAULT` 或 `fault_code!=0` 时上位机应发布 ROS diagnostics ERROR。
+
+### 7.7 `RFID_CARD`（`0x95`，3 字节）
+
+| 偏移 | 长度 | 类型 | 字段 | 说明 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `present` | `1` 有卡，`0` 无卡 |
+| 1 | 1 | `uint8` | `card_number` | 扇区 0 Block 1 第 0 字节；无卡时为 0 |
+| 2 | 1 | `uint8` | `generation` | 新的有效卡号才加 1 |
+
+10 Hz 发送，无 ACK。有效卡号为 `0x01`–`0x0C`。同一张有效卡持续在场时 `generation` 不变。发送优先级在 `SYSTEM_STATUS` 之后、`ODOM_STATE` 之前。
 
 ## 8. ROS 2 映射
 

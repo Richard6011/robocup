@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "car_config.h"
+#include "rfid_task.h"
 
 #define PENDING_DEPTH 8U
 typedef struct {
@@ -25,6 +26,9 @@ static uint32_t s_boot_id;
 static uint8_t s_peer_compatible;
 static uint64_t s_last_rx_byte_us;
 static RosLinkStatistics s_statistics;
+static uint8_t s_rfid_generation;
+static uint8_t s_rfid_last_number;
+static uint8_t s_rfid_holding;
 
 static uint8_t enqueue(uint8_t type, const uint8_t *payload, uint16_t length);
 
@@ -42,6 +46,9 @@ void RosLink_Init(uint32_t boot_id) {
   s_boot_id = boot_id;
   s_peer_compatible = false;
   s_last_rx_byte_us = 0U;
+  s_rfid_generation = 0U;
+  s_rfid_last_number = 0U;
+  s_rfid_holding = 0U;
 }
 
 void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
@@ -145,6 +152,33 @@ bool RosLink_BuildStatus(const CarAppSnapshot *s, uint64_t now_us,
   p[2] = (uint8_t)s->fault.code;
   UartProtocol_WriteU32(&p[3], communication_errors);
   return encode_message(UART_MSG_SYSTEM_STATUS, p, sizeof(p), now_us, encoded, capacity, length);
+}
+
+static void observe_rfid(uint8_t present, uint8_t card_number) {
+  uint8_t valid = (present != 0U) && (card_number >= 1U) && (card_number <= 12U);
+  if (valid != 0U) {
+    if ((s_rfid_holding == 0U) || (card_number != s_rfid_last_number)) {
+      ++s_rfid_generation;
+      s_rfid_last_number = card_number;
+      s_rfid_holding = 1U;
+    }
+  } else if (present == 0U) {
+    s_rfid_holding = 0U;
+  }
+}
+
+bool RosLink_BuildRfidCard(uint64_t now_us, uint8_t *encoded, size_t capacity,
+                           size_t *length) {
+  uint8_t card_number = 0U;
+  uint8_t present = RfidTask_GetLastCard(&card_number);
+  uint8_t payload[3];
+  if (present == 0U) card_number = 0U;
+  observe_rfid(present, card_number);
+  payload[0] = present ? 1U : 0U;
+  payload[1] = card_number;
+  payload[2] = s_rfid_generation;
+  return encode_message(UART_MSG_RFID_CARD, payload, sizeof(payload), now_us,
+                        encoded, capacity, length);
 }
 
 RosLinkStatistics RosLink_GetStatistics(void) { return s_statistics; }
