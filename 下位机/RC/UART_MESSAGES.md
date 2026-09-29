@@ -22,6 +22,8 @@
 | `0x10` | `ARM_REQUEST` | 主机→MCU | 4 | 请求进入 ARMED |
 | `0x11` | `DISARM` | 主机→MCU | 0 | 主动停车 |
 | `0x12` | `CMD_VEL` | 主机→MCU | 8 | 50 Hz |
+| `0x13` | `MOTION_ACTION` | 主机→MCU | 8 | 离散动作 |
+| `0x14` | `SPEAK_AUDIO` | 主机→MCU | 1 | 请求UART4播放音频 |
 | `0x80` | `ACK` | MCU→主机 | 2 | 管理命令响应、错误 CMD |
 | `0x81` | `HELLO_INFO` | MCU→主机 | 7 | HELLO 响应 |
 | `0x90` | `ODOM_STATE` | MCU→主机 | 21 | 50 Hz |
@@ -156,6 +158,31 @@ ROS 主接口使用离散动作，Payload 固定 8 字节：
 | 4 | 4 | `distance_mm`：前进/后退距离，0 表示直到 STOP |
 
 每条动作返回 `ACK`。前进和后退保持启动时的陀螺仪航向；转弯目标为启动航向加减 N×90°，到达目标后自动停车。动作执行前必须完成上电静止校准。
+
+### 3.6 `SPEAK_AUDIO`（`0x14`）
+
+请求下位机通过 UART4 语音模块播放一个预录音频。该命令不要求电机处于 `ARMED`，但必须先完成兼容的 `HELLO_REQ` 建链。Payload 固定为 1 字节：
+
+| 偏移 | 长度 | 类型 | 字段 | 取值 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `audio_id` | `1`～`12` |
+
+下位机收到后调用 `Speaker_Speak(audio_id)`，再通过 `ACK` 返回处理结果：
+
+```text
+ACK Payload[0] = 0x14
+ACK Payload[1] = result
+```
+
+`ACK_OK` 表示下位机已经接受并完成 UART4 发送；`ACK_BAD_PAYLOAD` 表示长度或编号非法；`ACK_BUSY` 表示 UART4 发送失败或资源暂忙。该 ACK 不表示语音模块已经播放完成，因为 UART4 当前没有回传线和播放完成反馈。
+
+USART2 的 `SPEAK_AUDIO` 帧仍使用本文档规定的 `55 AA + TYPE + LENGTH + CRC8` 封装；下位机转发到 UART4 时使用语音模块自己的 6 字节帧：
+
+```text
+AA 07 02 ID_H ID_L SUM8
+```
+
+其中 `SUM8` 是前 5 个字节求和的低 8 位。
 
 ## 4. MCU 发送给主机
 

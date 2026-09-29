@@ -19,6 +19,7 @@ typedef enum {
   UART_MSG_DISARM = 0x11,             /* 主机 -> MCU：立即停车并解除运行。 */
   UART_MSG_CMD_VEL = 0x12,            /* 主机 -> MCU：旧版线速度/角速度命令。 */
   UART_MSG_MOTION_ACTION = 0x13,      /* 主机 -> MCU：WASD离散动作。 */
+  UART_MSG_SPEAK_AUDIO = 0x14,        /* 主机 -> MCU：请求UART4播放音频，1字节编号。 */
   UART_MSG_ACK = 0x80,                /* MCU -> 主机：管理命令结果。 */
   UART_MSG_HELLO_INFO = 0x81,         /* MCU -> 主机：协议、能力和状态信息。 */
   UART_MSG_MOTION_RESULT = 0x94,      /* MCU -> 主机：有限动作终态，11字节。 */

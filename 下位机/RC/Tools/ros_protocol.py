@@ -24,6 +24,7 @@ MSG_HELLO_REQ = 0x01
 MSG_ARM_REQUEST = 0x10
 MSG_DISARM = 0x11
 MSG_MOTION_ACTION = 0x13
+MSG_SPEAK_AUDIO = 0x14
 MSG_ACK = 0x80
 MSG_HELLO_INFO = 0x81
 MSG_ODOM_STATE = 0x90
@@ -70,6 +71,13 @@ def encode_frame(message_type: int, payload: bytes = b"") -> bytes:
 def motion_payload(action: int, quarters: int = 0, speed_mmps: int = 0,
                    distance_mm: int = 0) -> bytes:
     return struct.pack("<BBHI", action, quarters, speed_mmps, distance_mm)
+
+
+def speech_payload(audio_id: int) -> bytes:
+    """Build the one-byte SPEAK_AUDIO payload for a pre-recorded clip."""
+    if not 1 <= audio_id <= 12:
+        raise ValueError("audio_id must be between 1 and 12")
+    return bytes((audio_id,))
 
 
 class RosSerial:

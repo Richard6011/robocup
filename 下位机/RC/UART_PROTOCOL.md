@@ -93,6 +93,7 @@ DMA 可以一次交付半帧、多帧或任意字节段，解析器必须跨 DMA
 | `0x11` | `DISARM` | 主机→MCU | 0 | 主动停车 |
 | `0x12` | `CMD_VEL` | 主机→MCU | 8 | 旧版兼容 |
 | `0x13` | `MOTION_ACTION` | 主机→MCU | 8 | WASD动作、停止 |
+| `0x14` | `SPEAK_AUDIO` | 主机→MCU | 1 | 请求UART4播放音频 |
 | `0x80` | `ACK` | MCU→主机 | 2 | 管理命令响应；错误 CMD |
 | `0x81` | `HELLO_INFO` | MCU→主机 | 7 | HELLO 响应 |
 | `0x90` | `ODOM_STATE` | MCU→主机 | 21 | 50 Hz |
@@ -148,6 +149,26 @@ Payload 长度错误、NaN、Inf 或当前不在 `ARMED` 时不进入控制环�
 | 4 | 4 | `uint32` | `distance_mm` | 前进/后退距离；0 表示持续到 STOP |
 
 动作命令成功接受后立即返回 ACK。前进和后退以启动瞬间的陀螺仪航向为目标，左/右转以启动航向加/减 N×90° 为目标；速度内环和差速环在 10 ms 控制周期运行，角度外环使用陀螺仪航向修正。
+
+### 6.6 `SPEAK_AUDIO`（`0x14`）
+
+请求下位机调用 UART4 语音模块播放一个预录音频。该命令不依赖电机是否处于 `ARMED`，但要求已经完成兼容的 `HELLO_REQ` 建链。
+
+Payload 固定 1 字节：
+
+| 偏移 | 长度 | 类型 | 字段 | 取值 |
+|---:|---:|---|---|---|
+| 0 | 1 | `uint8` | `audio_id` | `1`～`12` |
+
+下位机校验长度和编号后调用 `Speaker_Speak(audio_id)`。调用成功返回 `ACK(request_type=0x14, result=ACK_OK)`；长度或编号非法返回 `ACK_BAD_PAYLOAD`；UART4 发送失败返回 `ACK_BUSY`。
+
+注意：`SPEAK_AUDIO` 是 USART2 主链路消息；下位机转发到 UART4 语音模块时使用另一层固定 6 字节帧：
+
+```text
+AA 07 02 ID_H ID_L SUM8
+```
+
+其中 `SUM8` 是前 5 个字节求和的低 8 位。UART4 帧不使用 USART2 的 `55 AA + CRC8` 封装。
 
 ## 7. MCU 发送消息
 

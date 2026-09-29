@@ -9,6 +9,7 @@
 
 #include "car_config.h"
 #include "rfid_task.h"
+#include "speaker.h"
 
 #define PENDING_DEPTH 8U
 typedef struct {
@@ -268,6 +269,21 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       enqueue_ack(frame, result);
       break;
     }
+    case UART_MSG_SPEAK_AUDIO:
+      /* 语音播放不依赖运动使能；下位机负责把编号转交给UART4模块。 */
+      if (!s_peer_compatible) {
+        enqueue_ack(frame, UART_ACK_VERSION_MISMATCH);
+      } else if (frame->payload_length != 1U) {
+        enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
+      } else if ((frame->payload[0] < (uint8_t)ARRIVE_1) ||
+                 (frame->payload[0] > (uint8_t)ARRIVE_12)) {
+        enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
+      } else if (Speaker_Speak((Audioname_t)frame->payload[0])) {
+        enqueue_ack(frame, UART_ACK_OK);
+      } else {
+        enqueue_ack(frame, UART_ACK_BUSY);
+      }
+      break;
     case UART_MSG_CMD_VEL: {
       RemoteVelocityCommand command;
       /* 速度帧只包含两个 float；非法长度和非有限值禁止进入控制环。 */
