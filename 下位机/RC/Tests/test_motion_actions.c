@@ -6,6 +6,7 @@
 
 #include "motion_controller.h"
 #include "ros_link.h"
+#include "speaker.h"
 
 static ImuState s_imu;
 static ChassisConfig s_chassis;
@@ -13,6 +14,8 @@ static float wrapped(float yaw);
 static void init_test(void);
 static void test_continuous(void);
 static void test_turn(uint8_t action, uint8_t quarters);
+static void test_turns_keep_boot_heading_grid(void);
+static void test_finite_forward_uses_commanded_heading(void);
 static void test_interruption(void);
 static void test_result_queue(void);
 static void test_wire(void);
@@ -28,6 +31,8 @@ int main(void) {
   test_turn(MOTION_ACTION_TURN_LEFT, 3U);
   test_turn(MOTION_ACTION_TURN_RIGHT, 4U);
   test_turn(MOTION_ACTION_TURN_LEFT, 8U);
+  test_turns_keep_boot_heading_grid();
+  test_finite_forward_uses_commanded_heading();
   test_interruption();
   test_result_queue();
   test_wire();
@@ -53,6 +58,14 @@ UartAckResult CarApp_AcceptMotion(const MotionActionCommand *command) {
 }
 UartAckResult CarApp_AcceptCommand(const RemoteVelocityCommand *command) {
   (void)command; MotionController_Stop(); return UART_ACK_OK;
+}
+uint8_t RfidTask_GetLastCard(uint8_t *card_number) {
+  if (card_number != 0) *card_number = 0U;
+  return 0U;
+}
+bool Speaker_Speak(Audioname_t audioname) {
+  (void)audioname;
+  return true;
 }
 void CarApp_EnterFault(FaultCode code, uint32_t ms, uint32_t detail) {
   (void)code; (void)ms; (void)detail; MotionController_Stop();
@@ -116,17 +129,23 @@ static void test_turn(uint8_t action, uint8_t quarters) {
   MotionResult result;
   WheelSpeed target;
   unsigned i;
-  float start = 3.0F;
   float sign = action == MOTION_ACTION_TURN_LEFT ? 1.0F : -1.0F;
+  float start = sign * 0.12F;
+  float commanded_turn = sign * (float)quarters * 1.57079632679F;
+  float travel = commanded_turn - start;
+  float expected_target = wrapped(commanded_turn);
   init_test();
   s_imu.relative_yaw_rad = start;
   command.action = action;
   command.quarter_turns = quarters;
   assert(MotionController_Start(&command, &s_imu, 0.0F) == 1U);
+  assert(fabsf(wrapped(MotionController_GetState().target_heading_rad -
+                       expected_target)) < 0.00001F);
   assert(MotionController_Update(0.01F, &s_imu, 0.0F, &target) == 1U);
   assert(target.right_mps * sign > 0.0F);
   for (i = 1U; i <= 100U * quarters; ++i) {
-    s_imu.relative_yaw_rad = wrapped(start + sign * (float)i * 1.57079632679F / 100.0F);
+    s_imu.relative_yaw_rad = wrapped(
+        start + travel * (float)i / (100.0F * (float)quarters));
     s_imu.gyro_radps[2] = sign;
     assert(MotionController_Update(0.01F, &s_imu, 0.0F, &target) == 1U);
     assert(MotionController_IsActive() == 1U);
@@ -146,6 +165,70 @@ static void test_turn(uint8_t action, uint8_t quarters) {
   assert(MotionController_TakeResult(&result) == 0U);
 }
 
+static void test_turns_keep_boot_heading_grid(void) {
+  MotionActionCommand command = {MOTION_ACTION_TURN_RIGHT, 1U, 0U, 0U};
+  WheelSpeed target;
+  unsigned i;
+  init_test();
+
+  /* 视觉结束时偏左约 7°，第一次右转目标仍必须是上电方向 - 90°。 */
+  s_imu.relative_yaw_rad = 0.12F;
+  assert(MotionController_Start(&command, &s_imu, 0.0F) == 1U);
+  assert(fabsf(MotionController_GetState().target_heading_rad +
+               1.57079632679F) < 0.00001F);
+  s_imu.relative_yaw_rad = -1.57079632679F;
+  s_imu.gyro_radps[2] = 0.0F;
+  for (i = 0U; i < 10U; ++i)
+    assert(MotionController_Update(0.01F, &s_imu, 0.0F, &target) == 1U);
+  assert(MotionController_IsActive() == 0U);
+
+  /* 下一段视觉又偏了约 7°，第二次右转目标固定为上电方向 - 180°。 */
+  s_imu.relative_yaw_rad = -1.45F;
+  assert(MotionController_Start(&command, &s_imu, 0.0F) == 1U);
+  assert(fabsf(MotionController_GetState().target_heading_rad +
+               3.14159265359F) < 0.00001F);
+  MotionController_Stop();
+}
+
+static void test_finite_forward_uses_commanded_heading(void) {
+  MotionActionCommand command = {MOTION_ACTION_FORWARD, 0U, 50U, 200U};
+  WheelSpeed target;
+  unsigned i;
+  init_test();
+
+  /* 上电后第一次有限前进锁 0°，不锁动作开始时偏移的 +7°。 */
+  s_imu.relative_yaw_rad = 0.12F;
+  assert(MotionController_Start(&command, &s_imu, 0.0F) == 1U);
+  assert(fabsf(MotionController_GetState().target_heading_rad) < 0.00001F);
+  MotionController_Stop();
+
+  /* 完成一次右转，把规划方向档位推进到 -90°。 */
+  command.action = MOTION_ACTION_TURN_RIGHT;
+  command.quarter_turns = 1U;
+  command.speed_mmps = 0U;
+  command.distance_mm = 0U;
+  s_imu.relative_yaw_rad = 0.08F;
+  assert(MotionController_Start(&command, &s_imu, 0.0F) == 1U);
+  s_imu.relative_yaw_rad = -1.57079632679F;
+  s_imu.gyro_radps[2] = 0.0F;
+  for (i = 0U; i < 10U; ++i)
+    assert(MotionController_Update(0.01F, &s_imu, 0.0F, &target) == 1U);
+  assert(MotionController_IsActive() == 0U);
+
+  /* 视觉结束时即使偏到 -82°，最后 20 cm 仍锁规划方向 -90°。 */
+  command.action = MOTION_ACTION_FORWARD;
+  command.quarter_turns = 0U;
+  command.speed_mmps = 50U;
+  command.distance_mm = 200U;
+  s_imu.relative_yaw_rad = -1.43116998664F;
+  assert(MotionController_Start(&command, &s_imu, 1.0F) == 1U);
+  assert(fabsf(MotionController_GetState().target_heading_rad +
+               1.57079632679F) < 0.00001F);
+  assert(MotionController_Update(0.01F, &s_imu, 1.0F, &target) == 1U);
+  assert(target.left_mps > target.right_mps); /* 向右纠偏回 -90°。 */
+  MotionController_Stop();
+}
+
 static void test_interruption(void) {
   MotionActionCommand command = {MOTION_ACTION_TURN_RIGHT, 1U, 0U, 0U};
   MotionResult result;
@@ -161,6 +244,9 @@ static void test_interruption(void) {
   assert(result.final_heading_rad == -0.3F);
   command.action = MOTION_ACTION_TURN_LEFT;
   assert(MotionController_Start(&command, &s_imu, 0.0F) == 1U);
+  /* 前一次右转被打断，方向档位仍是上电 0°，所以左转目标是 +90°。 */
+  assert(fabsf(MotionController_GetState().target_heading_rad -
+               1.57079632679F) < 0.00001F);
   s_imu.status_flags = 0U;
   assert(MotionController_Update(0.01F, &s_imu, 0.0F, &target) == 0U);
   assert(MotionController_TakeResult(&result) == 1U);

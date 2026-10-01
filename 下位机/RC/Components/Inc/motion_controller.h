@@ -1,4 +1,5 @@
-/* 离散动作控制：速度内环配合陀螺仪角度外环。 */
+/* 离散动作控制：速度内环配合陀螺仪角度外环。
+ * 90° 动作以 IMU 上电相对航向零点为基准，完成后推进全局方向档位。 */
 #ifndef MOTION_CONTROLLER_H
 #define MOTION_CONTROLLER_H
 

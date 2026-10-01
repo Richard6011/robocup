@@ -14,6 +14,11 @@ static MotionControllerTelemetry s_telemetry;
 static uint8_t s_settle_count;
 static float s_previous_heading;
 static float s_turn_remaining;
+/*
+ * IMU relative_yaw 以上电静止校准完成时的朝向为 0。这里保存已经完成的
+ * 90° 动作所对应的全局方向档位，禁止把视觉循迹结束瞬间的偏角带进目标。
+ */
+static float s_commanded_heading;
 static MotionResult s_results[8];
 static uint8_t s_result_read;
 static uint8_t s_result_write;
@@ -33,6 +38,7 @@ void MotionController_Init(const ChassisConfig *chassis) {
   s_settle_count = 0U;
   s_result_read = s_result_write = s_result_count = 0U;
   s_previous_heading = s_turn_remaining = 0.0F;
+  s_commanded_heading = 0.0F;
   s_wheel_base = (chassis != 0) ? chassis->wheel_base_m : 0.0F;
   PID_Init(&s_angle_pid, CAR_ANGLE_KP, CAR_ANGLE_KI, CAR_ANGLE_KD,
            CAR_ANGLE_INTEGRAL_LIMIT, CAR_ANGLE_OUTPUT_LIMIT_RADPS);
@@ -78,12 +84,24 @@ uint8_t MotionController_Start(const MotionActionCommand *command,
   if ((command->action == MOTION_ACTION_TURN_LEFT) ||
       (command->action == MOTION_ACTION_TURN_RIGHT)) {
     uint8_t turns = command->quarter_turns;
+    float start_error;
     if (turns == 0U) turns = 1U;
     s_state.quarter_turns = turns;
     turn_rad = (float)turns * 1.57079632679F;
     if (command->action == MOTION_ACTION_TURN_RIGHT) turn_rad = -turn_rad;
-    s_turn_remaining = turn_rad;
-    s_state.target_heading_rad = wrap_pi(imu->relative_yaw_rad + turn_rad);
+    /*
+     * 目标来自上电方向档位，而不是动作开始时的当前 yaw。例如初始方向为
+     * 0°，视觉结束时实际为 +8°，右转仍以 -90° 为目标，需要转 -98°。
+     */
+    start_error = wrap_pi(imu->relative_yaw_rad - s_commanded_heading);
+    s_turn_remaining = turn_rad - start_error;
+    /* 极端偏差下仍保持调用方指定的左/右旋转方向。 */
+    if (turn_rad > 0.0F) {
+      while (s_turn_remaining <= 0.0F) s_turn_remaining += 6.28318530718F;
+    } else {
+      while (s_turn_remaining >= 0.0F) s_turn_remaining -= 6.28318530718F;
+    }
+    s_state.target_heading_rad = wrap_pi(s_commanded_heading + turn_rad);
     s_state.speed_mps = 0.0F;
   } else if (command->action == MOTION_ACTION_BACKWARD) {
     s_state.speed_mps = -speed_mps;
@@ -92,6 +110,13 @@ uint8_t MotionController_Start(const MotionActionCommand *command,
        (command->action == MOTION_ACTION_BACKWARD)) &&
       (command->distance_mm != 0U)) {
     s_state.distance_target_m = (float)command->distance_mm / 1000.0F;
+    if (command->action == MOTION_ACTION_FORWARD) {
+      /*
+       * 15/20 cm 等有限前进锁定当前规划方向档位。实时 IMU 只反馈误差，
+       * 不再把视觉循迹结束瞬间的 yaw 重新定义为本次动作目标。
+       */
+      s_state.target_heading_rad = s_commanded_heading;
+    }
   }
   s_state.active = 1U;
   s_telemetry.current_heading_rad = imu->relative_yaw_rad;
@@ -211,6 +236,12 @@ static uint8_t valid_action(uint8_t action) {
 }
 
 static void finish_action(uint8_t result) {
+  if ((result == MOTION_RESULT_DONE) &&
+      ((s_state.action == MOTION_ACTION_TURN_LEFT) ||
+       (s_state.action == MOTION_ACTION_TURN_RIGHT))) {
+    /* 只有确实完成的动作才推进方向档位；中断或 IMU 故障不能提交。 */
+    s_commanded_heading = s_state.target_heading_rad;
+  }
   if ((s_state.active != 0U) &&
       ((s_state.distance_target_m > 0.0F) ||
        (s_state.action == MOTION_ACTION_TURN_LEFT) ||
