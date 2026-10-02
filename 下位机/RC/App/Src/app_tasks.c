@@ -64,6 +64,7 @@ void RfidTask(void *argument);
 static uint32_t now_ms(void);
 static uint64_t now_us(void);
 static bool lock_app(void);
+static bool try_lock_app(void);
 static void unlock_app(void);
 static void format_signed_fixed_2(char output[7], float value);
 static uint8_t motor_test_step(WheelSpeed *measured);
@@ -110,22 +111,29 @@ void ControlTask(void *argument) {
   /* 10 ms 绝对周期：编码器、速度 PID、里程计和 PWM 都在此完成。 */
   uint32_t next = now_ms();
   uint32_t left_stall_ms = 0U, right_stall_ms = 0U;
-  bool overrun_reported = false;
+  uint8_t timing_failure_count = 0U;
+  uint8_t encoder_failure_count = 0U;
+  bool timing_fault_reported = false;
+  bool encoder_fault_reported = false;
   (void)argument;
   for (;;) {
     /* started 用于检测本次控制执行是否已经超过一个周期。 */
     uint32_t started = now_ms();
     bool control_ok = true;
+    bool control_sampled = false;
+    bool timing_failed =
+        (uint32_t)(started - next) > CAR_CONTROL_PERIOD_MS;
+    uint32_t timing_detail = timing_failed ? (uint32_t)(started - next) : 0U;
     WheelSpeed target = {0.0F, 0.0F};
     WheelSpeed measured = {0.0F, 0.0F};
-    if ((uint32_t)(started - next) > CAR_CONTROL_PERIOD_MS && !overrun_reported) {
-      AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, started - next);
-      overrun_reported = true;
-    }
     if (s_emergency_stop) {
       /* 任何未清除的急停标志都优先于正常控制输出。 */
       Motor_StopSafe();
-    } else if (lock_app()) {
+      timing_failure_count = 0U;
+      encoder_failure_count = 0U;
+      timing_fault_reported = false;
+      encoder_fault_reported = false;
+    } else if (try_lock_app()) {
       float left_m, right_m;
       int64_t left_ticks, right_ticks;
       ImuState imu;
@@ -133,6 +141,7 @@ void ControlTask(void *argument) {
       imu = ImuEstimator_GetState();
       if (s_motor_test_enabled != 0U) {
         control_ok = motor_test_step(&measured);
+        control_sampled = control_ok;
       } else {
         if (MotionController_IsActive()) {
           if (MotionController_Update(
@@ -146,41 +155,79 @@ void ControlTask(void *argument) {
         }
         control_ok = MotorControl_Step((float)CAR_CONTROL_PERIOD_MS / 1000.0F);
         measured = MotorControl_GetMeasured();
+        control_sampled = control_ok;
       }
       target = MotorControl_GetTarget();
-      Encoder_GetDistance(&left_m, &right_m);
-      Encoder_GetCounts(&left_ticks, &right_ticks);
-      OdometryEstimator_Update(left_m, right_m, measured, left_ticks, right_ticks,
-                               (imu.status_flags & IMU_STATUS_VALID) != 0U,
-                               imu.gyro_radps[2],
-                               (float)CAR_CONTROL_PERIOD_MS / 1000.0F);
-      ImuEstimator_SetWheelStationary(fabsf(measured.left_mps) < 0.01F &&
-                                           fabsf(measured.right_mps) < 0.01F,
-                                       now_us());
+      if (control_sampled) {
+        Encoder_GetDistance(&left_m, &right_m);
+        Encoder_GetCounts(&left_ticks, &right_ticks);
+        OdometryEstimator_Update(left_m, right_m, measured, left_ticks, right_ticks,
+                                 (imu.status_flags & IMU_STATUS_VALID) != 0U,
+                                 imu.gyro_radps[2],
+                                 (float)CAR_CONTROL_PERIOD_MS / 1000.0F);
+        ImuEstimator_SetWheelStationary(fabsf(measured.left_mps) < 0.01F &&
+                                             fabsf(measured.right_mps) < 0.01F,
+                                         now_us());
+      }
       unlock_app();
     } else {
-      AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, CAR_CONTROL_PERIOD_MS);
+      /* 其他任务短暂持锁时跳过本周期并沿用旧PWM；连续失败才升级。 */
+      timing_failed = true;
+      timing_detail = CAR_CONTROL_PERIOD_MS;
     }
 #if CAR_HW_ENCODER_BOUND
-    if (!control_ok) AppTasks_ReportFault(FAULT_ENCODER_LEFT, 0U);
+    if (!control_ok) {
+      if (encoder_failure_count < CAR_CONTROL_FAILURE_LIMIT)
+        ++encoder_failure_count;
+      if ((encoder_failure_count >= CAR_CONTROL_FAILURE_LIMIT) &&
+          !encoder_fault_reported) {
+        AppTasks_ReportFault(FAULT_ENCODER_LEFT, encoder_failure_count);
+        encoder_fault_reported = true;
+      }
+    } else if (control_sampled) {
+      encoder_failure_count = 0U;
+      encoder_fault_reported = false;
+    }
     /* 目标明显非零而反馈长期接近零，判定可能堵转或编码器失效。 */
-    left_stall_ms = (fabsf(target.left_mps) > 0.10F && fabsf(measured.left_mps) < 0.01F)
-                        ? left_stall_ms + CAR_CONTROL_PERIOD_MS : 0U;
-    right_stall_ms = (fabsf(target.right_mps) > 0.10F && fabsf(measured.right_mps) < 0.01F)
-                         ? right_stall_ms + CAR_CONTROL_PERIOD_MS : 0U;
-    if ((left_stall_ms >= 500U) || (right_stall_ms >= 500U)) {
-      AppTasks_ReportFault(FAULT_MOTOR_STALL,
-                           (left_stall_ms >= 500U ? 1U : 0U) |
-                           (right_stall_ms >= 500U ? 2U : 0U));
-      left_stall_ms = right_stall_ms = 0U;
+    if (control_sampled) {
+      left_stall_ms =
+          (fabsf(target.left_mps) > 0.10F && fabsf(measured.left_mps) < 0.01F)
+              ? left_stall_ms + CAR_CONTROL_PERIOD_MS
+              : 0U;
+      right_stall_ms =
+          (fabsf(target.right_mps) > 0.10F && fabsf(measured.right_mps) < 0.01F)
+              ? right_stall_ms + CAR_CONTROL_PERIOD_MS
+              : 0U;
+      if ((left_stall_ms >= 500U) || (right_stall_ms >= 500U)) {
+        AppTasks_ReportFault(FAULT_MOTOR_STALL,
+                             (left_stall_ms >= 500U ? 1U : 0U) |
+                             (right_stall_ms >= 500U ? 2U : 0U));
+        left_stall_ms = right_stall_ms = 0U;
+      }
     }
 #else
     (void)control_ok; (void)target; (void)measured;
     (void)left_stall_ms; (void)right_stall_ms;
 #endif
-    if ((uint32_t)(now_ms() - started) > CAR_CONTROL_PERIOD_MS && !overrun_reported) {
-      AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, now_ms() - started);
-      overrun_reported = true;
+    if (!s_emergency_stop &&
+        ((uint32_t)(now_ms() - started) > CAR_CONTROL_PERIOD_MS)) {
+      timing_failed = true;
+      timing_detail = now_ms() - started;
+    }
+    if (s_emergency_stop) {
+      timing_failure_count = 0U;
+      timing_fault_reported = false;
+    } else if (timing_failed) {
+      if (timing_failure_count < CAR_CONTROL_FAILURE_LIMIT)
+        ++timing_failure_count;
+      if ((timing_failure_count >= CAR_CONTROL_FAILURE_LIMIT) &&
+          !timing_fault_reported) {
+        AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, timing_detail);
+        timing_fault_reported = true;
+      }
+    } else {
+      timing_failure_count = 0U;
+      timing_fault_reported = false;
     }
     /* 使用绝对下一次唤醒时间，避免任务运行时间造成周期漂移。 */
     next += CAR_CONTROL_PERIOD_MS;
@@ -192,13 +239,18 @@ void SupervisorTask(void *argument) {
   /* 处理按键和可恢复急停，周期为 10 ms。 */
   KeyEvent event;
   uint32_t next = now_ms();
+  uint8_t lock_failure_count = 0U;
+  bool lock_fault_reported = false;
   (void)argument;
   for (;;) {
     next += CAR_SUPERVISOR_PERIOD_MS;
-    if (lock_app()) {
+    if (try_lock_app()) {
+      lock_failure_count = 0U;
+      lock_fault_reported = false;
       /* 先处理按键，确保 K2 停止优先。 */
       while (osMessageQueueGet(s_key_queue, &event, 0, 0U) == osOK)
         CarApp_HandleKey(&event, now_us());
+      CarApp_Service(now_us());
       if ((CarApp_GetState() != REMOTE_FAULT) && !FaultManager_IsActive() &&
           (osMessageQueueGetCount(s_fault_queue) == 0U) && !s_fault_queue_overflow &&
           s_emergency_stop) {
@@ -206,7 +258,15 @@ void SupervisorTask(void *argument) {
         Motor_ClearEmergencyStop();
       }
       unlock_app();
-    } else AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, CAR_SUPERVISOR_PERIOD_MS);
+    } else {
+      if (lock_failure_count < CAR_CONTROL_FAILURE_LIMIT)
+        ++lock_failure_count;
+      if ((lock_failure_count >= CAR_CONTROL_FAILURE_LIMIT) &&
+          !lock_fault_reported) {
+        AppTasks_ReportFault(FAULT_CONTROL_OVERRUN, CAR_SUPERVISOR_PERIOD_MS);
+        lock_fault_reported = true;
+      }
+    }
     (void)osDelayUntil(next);
   }
 }
@@ -214,26 +274,60 @@ void SupervisorTask(void *argument) {
 void CommRxTask(void *argument) {
   /* 从UART2中断环形缓冲取字节并交给原ROS协议解析器。 */
   uint8_t bytes[128];
+  uint8_t rx_failure_count = 0U;
+  uint32_t rx_failure_window_ms = 0U;
+  bool rx_fault_reported = false;
   (void)argument;
   for (;;) {
-    uint8_t overflowed = 0U;
-    size_t length, i;
+    size_t length;
     /* 线程标志只表示“有新数据”，实际字节从环形缓冲读取。 */
     (void)osThreadFlagsWait(ROS_RX_FLAG, osFlagsWaitAny, 50U);
-    do {
-      length = RosUartBsp_Read(bytes, sizeof(bytes), &overflowed);
-      if (overflowed) {
-        /* 环形缓冲溢出后命令边界不可信，进入安全故障。线路噪声不锁存。 */
-        AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW,
-                                           RosUartBsp_RxOverflowCount());
+    for (;;) {
+      uint8_t stream_reset = 0U;
+      bool valid_frame = false;
+      size_t i;
+      /* 先获取协议状态锁再从环形缓冲取字节，锁竞争时数据仍留在缓冲中。 */
+      if (!lock_app()) {
+        (void)osDelay(1U);
+        continue;
       }
-      if ((length != 0U) && lock_app()) {
+      length = RosUartBsp_Read(bytes, sizeof(bytes), &stream_reset);
+      if (stream_reset != 0U) {
+        uint32_t current = now_ms();
+        /* 丢弃半帧并继续寻帧；短时连续恢复失败才认为链路明显异常。 */
+        RosLink_ResetRxFrame();
+        if ((rx_failure_count == 0U) ||
+            ((uint32_t)(current - rx_failure_window_ms) >
+             CAR_UART_RX_FAILURE_WINDOW_MS)) {
+          rx_failure_count = 1U;
+          rx_failure_window_ms = current;
+          rx_fault_reported = false;
+        } else if (rx_failure_count < CAR_UART_RX_FAILURE_LIMIT) {
+          ++rx_failure_count;
+        }
+        if ((rx_failure_count >= CAR_UART_RX_FAILURE_LIMIT) &&
+            !rx_fault_reported) {
+          /* 故障入口会立即执行硬件急停；CarApp状态由FaultTask持锁处理。 */
+          AppTasks_ReportFault(FAULT_UART_RX_OVERFLOW,
+                               RosUartBsp_RxOverflowCount());
+          rx_fault_reported = true;
+        }
+      }
+      if (length != 0U) {
         uint64_t received = now_us();
         /* 同一批数据使用同一接收时间，协议自身仍保持字节顺序。 */
-        for (i = 0U; i < length; ++i) RosLink_ProcessByte(bytes[i], received);
-        unlock_app();
+        for (i = 0U; i < length; ++i)
+          valid_frame = RosLink_ProcessByte(bytes[i], received) || valid_frame;
       }
-    } while (length != 0U);
+      if (valid_frame) {
+        /* 零星噪声字节不算恢复，至少收到一帧CRC正确的数据才清零计数。 */
+        rx_failure_count = 0U;
+        rx_failure_window_ms = 0U;
+        rx_fault_reported = false;
+      }
+      unlock_app();
+      if (length == 0U) break;
+    }
   }
 }
 
@@ -542,6 +636,11 @@ static bool lock_app(void) {
   /* 所有会同时访问状态快照和电机目标的操作都必须限时加锁。 */
   /* 20 tick 超时避免低优先级任务永久阻塞控制路径。 */
   return (s_app_mutex != 0) && (osMutexAcquire(s_app_mutex, 20U) == osOK);
+}
+
+static bool try_lock_app(void) {
+  /* 周期任务不能等待超过自身周期；失败时由连续计数器决定是否升级。 */
+  return (s_app_mutex != 0) && (osMutexAcquire(s_app_mutex, 0U) == osOK);
 }
 
 static void unlock_app(void) {

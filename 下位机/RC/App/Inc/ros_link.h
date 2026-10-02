@@ -18,7 +18,10 @@ typedef struct {
 } RosLinkStatistics;
 
 void RosLink_Init(uint32_t boot_id);
-void RosLink_ProcessByte(uint8_t byte, uint64_t received_us);
+/* UART字节流中断后丢弃当前半帧，保留累计错误统计和会话状态。 */
+void RosLink_ResetRxFrame(void);
+/* 输入一个字节；仅在组成CRC正确的完整帧时返回true。 */
+bool RosLink_ProcessByte(uint8_t byte, uint64_t received_us);
 bool RosLink_BuildPending(uint64_t now_us, uint8_t *encoded, size_t capacity,
                           size_t *length);
 bool RosLink_BuildOdometry(const CarAppSnapshot *snapshot, uint64_t now_us,

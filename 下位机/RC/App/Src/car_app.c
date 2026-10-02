@@ -12,7 +12,9 @@
 
 typedef struct {
   uint64_t boot_us;
+  uint64_t last_velocity_command_us;
   CarFaultReporter report_fault;
+  uint8_t velocity_command_active;
 } CarAppContext;
 
 static CarAppContext s_app;
@@ -37,8 +39,7 @@ void CarApp_HandleKey(const KeyEvent *event, uint64_t now_us) {
   state = CarApp_GetState();
   /* K2 不再负责上电解锁；运行中短按仍保留为立即停车入口。 */
   if ((event->type == KEY_EVENT_SHORT_PRESS) && (state == REMOTE_ARMED)) {
-    MotionController_Stop();
-    MotorControl_Stop();
+    CarApp_StopMotion();
     RemoteControl_Disarm(now_us);
   } else if ((event->type == KEY_EVENT_LONG_PRESS) && (state == REMOTE_FAULT)) {
     FaultManager_Clear();
@@ -56,8 +57,7 @@ UartAckResult CarApp_RequestArm(uint32_t boot_id, uint64_t now_us) {
 }
 
 void CarApp_Disarm(uint64_t now_us) {
-  MotionController_Stop();
-  MotorControl_Stop();
+  CarApp_StopMotion();
   RemoteControl_Disarm(now_us);
 }
 
@@ -65,6 +65,8 @@ UartAckResult CarApp_AcceptCommand(const RemoteVelocityCommand *command) {
   WheelSpeed target = {0.0F, 0.0F};
   UartAckResult result = RemoteControl_AcceptCommand(command, &g_chassis_config, &target);
   if (result == UART_ACK_OK) {
+    s_app.last_velocity_command_us = command->received_us;
+    s_app.velocity_command_active = 1U;
     MotionController_Stop();
     MotorControl_SetTarget(target);
   }
@@ -77,8 +79,7 @@ UartAckResult CarApp_AcceptMotion(const MotionActionCommand *command) {
 
   if (command == 0) return UART_ACK_BAD_PAYLOAD;
   if (command->action == MOTION_ACTION_STOP) {
-    MotionController_Stop();
-    MotorControl_Stop();
+    CarApp_StopMotion();
     return UART_ACK_OK;
   }
   if (command->action > MOTION_ACTION_ROTATE_RIGHT)
@@ -89,6 +90,7 @@ UartAckResult CarApp_AcceptMotion(const MotionActionCommand *command) {
   accepted = MotionController_Start(command, &imu,
                                    OdometryEstimator_Get().path_length_m);
   if (accepted == 0U) return UART_ACK_BUSY;
+  s_app.velocity_command_active = 0U;
   if (accepted == 1U) MotorControl_Stop();
   return UART_ACK_OK;
 }
@@ -104,9 +106,24 @@ UartAckResult CarApp_ResetOdometry(uint64_t now_us) {
   return UART_ACK_OK;
 }
 
-void CarApp_EnterFault(FaultCode code, uint32_t timestamp_ms, uint32_t detail) {
+void CarApp_Service(uint64_t now_us) {
+  if ((s_app.velocity_command_active != 0U) &&
+      ((now_us - s_app.last_velocity_command_us) >=
+       ((uint64_t)CAR_COMMAND_HOLD_TIMEOUT_MS * 1000ULL))) {
+    /* 允许短暂丢失若干速度帧；持续断流后只清零运动，不锁存FAULT。
+     * 下一条合法CMD_VEL到达后可直接恢复。 */
+    CarApp_StopMotion();
+  }
+}
+
+void CarApp_StopMotion(void) {
+  s_app.velocity_command_active = 0U;
   MotionController_Stop();
   MotorControl_Stop();
+}
+
+void CarApp_EnterFault(FaultCode code, uint32_t timestamp_ms, uint32_t detail) {
+  CarApp_StopMotion();
   RemoteControl_EnterFault();
   (void)FaultManager_Latch(code, timestamp_ms, detail);
 }

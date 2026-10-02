@@ -121,9 +121,9 @@ bool MotorControl_Step(float dt_s) {
   if (dt_s <= 0.0F) {
     return false;
   }
-  /* 已绑定编码器但采样失败时立即安全停车，防止 PID 使用陈旧反馈。 */
+  /* 单次编码器采样失败时保留上一周期PWM和反馈，不更新PID。
+   * 上层按连续失败次数决定是否故障，避免接触抖动直接锁死整车。 */
   if (!Encoder_Update(dt_s) && Encoder_IsBound()) {
-    MotorControl_Stop();
     return false;
   }
   s_measured = Encoder_GetSpeed();

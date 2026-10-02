@@ -40,7 +40,7 @@ void MotorControl_SetTarget(WheelSpeed target);
 WheelSpeed MotorControl_GetTarget(void);
 WheelSpeed MotorControl_GetMeasured(void);
 MotorControlLoopState MotorControl_GetLoopState(void);
-/* 以固定控制周期执行编码器采样、PID 和 PWM 输出。 */
+/* 以固定控制周期执行编码器采样、PID和PWM输出；瞬态采样失败保留旧输出并返回false。 */
 bool MotorControl_Step(float dt_s);
 /* 立即清零目标、PID 积分并调用驱动层安全停止。 */
 void MotorControl_Stop(void);

@@ -52,7 +52,12 @@ void RosLink_Init(uint32_t boot_id) {
   s_rfid_holding = 0U;
 }
 
-void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
+void RosLink_ResetRxFrame(void) {
+  UartProtocolDecoder_ResetFrame(&s_decoder);
+  s_last_rx_byte_us = 0U;
+}
+
+bool RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
   UartProtocolFrame frame;
   if ((s_last_rx_byte_us != 0U) &&
       ((received_us - s_last_rx_byte_us) > CAR_PROTOCOL_INTERBYTE_TIMEOUT_US))
@@ -64,6 +69,7 @@ void RosLink_ProcessByte(uint8_t byte, uint64_t received_us) {
   s_statistics.crc_errors = s_decoder.crc_errors;
   s_statistics.format_errors = s_decoder.format_errors;
   s_statistics.decoder_overflows = s_decoder.overflow_errors;
+  return result == UART_DECODE_FRAME;
 }
 
 static uint8_t encode_message(uint8_t type, const uint8_t *payload, uint16_t payload_length,
@@ -292,11 +298,8 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       command.angular_z_radps = UartProtocol_ReadFloat(&frame->payload[4]);
       command.received_us = received_us;
       result = CarApp_AcceptCommand(&command);
-      if ((result == UART_ACK_BAD_PAYLOAD) &&
-          (!isfinite(command.linear_x_mps) || !isfinite(command.angular_z_radps))) {
-        CarApp_EnterFault(FAULT_INVALID_COMMAND, (uint32_t)(received_us / 1000ULL),
-                          frame->message_type);
-      }
+      /* 单个非法速度帧只拒绝并回ACK；若后续持续没有合法帧，
+       * CarApp_Service会在保持窗口到期后自动停车。 */
       /* High-rate commands are only acknowledged on errors. */
       if (result != UART_ACK_OK) enqueue_ack(frame, result);
       break;

@@ -97,9 +97,9 @@ https://api.nav2.org/nav2-humble/html/velocity__smoother_8cpp_source.html
 
 ros2_control diff_drive_controller默认包含0.5秒命令过期检查：
 https://control.ros.org/master/doc/ros2_controllers/diff_drive_controller/doc/userdoc.html
-本项目按用户要求不采用通信超时停车，且本次未加回看门狗。
-**链路断开、香橙派死机、进程被强杀时，持续动作可能一直运行，STOP无法保证送达；
-必须保留现场断开电机电源的手段。正常退出应STOP/DISARM并等待应答。**
+本项目对`CMD_VEL`采用300ms保持窗口：短暂丢帧沿用旧值，持续断流后自动零速且不锁存故障。
+**离散持续动作仍保持到STOP、DISARM、K2或显式故障。链路断开、香橙派死机、进程被强杀时，
+这类动作的STOP无法保证送达；必须保留现场断开电机电源的手段。正常退出应STOP/DISARM并等待应答。**
 
 ## 电脑测试软件
 
