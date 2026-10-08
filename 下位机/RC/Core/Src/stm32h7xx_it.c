@@ -182,6 +182,7 @@ void DMA1_Stream1_IRQHandler(void) { HAL_DMA_IRQHandler(&hdma_usart3_tx); }
 void USART3_IRQHandler(void) { HAL_UART_IRQHandler(&huart3); }
 void USART2_IRQHandler(void) { HAL_UART_IRQHandler(&huart2); }
 void UART5_IRQHandler(void) { HAL_UART_IRQHandler(&huart5); }
+void UART8_IRQHandler(void) { HAL_UART_IRQHandler(&huart8); }
 void EXTI15_10_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(IMU_INT1_Pin); }
 
 /* USER CODE BEGIN 1 */

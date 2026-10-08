@@ -249,7 +249,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
-    /* 读卡器串口：PC12=UART5_TX、PD2=UART5_RX，使用中断接收。 */
+    /* 调试串口：PC12=UART5_TX、PD2=UART5_RX，保留初始化，当前无业务收发。 */
     GPIO_InitStruct.Pin = GPIO_PIN_12;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -258,9 +258,26 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
     GPIO_InitStruct.Pin = GPIO_PIN_2;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
     HAL_NVIC_SetPriority(UART5_IRQn, 6, 0);
     HAL_NVIC_EnableIRQ(UART5_IRQn);
+    return;
+  }
+
+  if (huart->Instance == UART8) {
+    __HAL_RCC_UART8_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
+
+    /* 读卡器串口：PE1=UART8_TX、PE0=UART8_RX，沿用原中断接收配置。 */
+    GPIO_InitStruct.Pin = GPIO_PIN_1 | GPIO_PIN_0;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Alternate = GPIO_AF8_UART8;
+    HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
+    HAL_NVIC_SetPriority(UART8_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(UART8_IRQn);
     return;
   }
 
@@ -335,6 +352,13 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef *huart) {
     HAL_GPIO_DeInit(GPIOC, GPIO_PIN_12);
     HAL_GPIO_DeInit(GPIOD, GPIO_PIN_2);
     HAL_NVIC_DisableIRQ(UART5_IRQn);
+    return;
+  }
+
+  if (huart->Instance == UART8) {
+    __HAL_RCC_UART8_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOE, GPIO_PIN_1 | GPIO_PIN_0);
+    HAL_NVIC_DisableIRQ(UART8_IRQn);
     return;
   }
 
