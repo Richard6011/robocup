@@ -22,7 +22,7 @@
 | USART3辅助串口 | 当前未使用 | PD8 TX、PD9 RX，保留初始化 |
 | USART2 ROS二进制通信 | 已实现 | Link/COM9，PD5 TX、PD6 RX、921600 8N1、中断收发 |
 | UART4语音模块 | 已实现 | PC10 TX、9600 8N1、单向发送，`Speaker_Speak()` |
-| UART5调试串口 | RFID调试输出已启用 | PC12 TX、PD2 RX、921600 8N1；每500ms输出卡片状态 |
+| UART5调试串口 | 保留初始化 | PC12 TX、PD2 RX、921600 8N1；当前无业务收发 |
 | UART8读卡器串口 | RFID状态机已绑定 | PE1 TX、PE0 RX、115200 8N1；中断接收、寻卡、认证和Block 1读取 |
 | 帧头/CRC8二进制协议 | 已实现 | `55 AA + 类型 + 长度 + Payload + CRC8` |
 | 远程动作状态机 | 已实现 | 上电校准后接受WASD动作、STOP和K2急停 |
@@ -32,7 +32,7 @@
 | SSD1306状态显示 | 已绑定 | I2C1：PB8/PB9，7位地址0x3C，目标400kHz |
 | 8路ADC循迹 | 运行时停用 | 源码保留，不创建LineTask、不启动ADC DMA |
 | 喇叭/语音模块 | 已实现 | UART4：PC10 TX，9600 8N1；播放接口为`Speaker_Speak()` |
-| UID读卡器 | 已实现 | UART8接入TypeA读卡器，自动寻卡、认证、读取Sector 0 / Block 1，并通过UART5输出状态 |
+| UID读卡器 | 已实现 | UART8接入TypeA读卡器，自动寻卡、认证、读取Sector 0 / Block 1，通过任务接口和ROS链路提供状态 |
 
 电机、编码器和底盘机械参数是否满足运行要求不再通过`HELLO_INFO`单独报告；上位机必须以`ARM_REQUEST`返回的ACK结果判断是否允许ARM。配置无效时，MCU返回`ACK_DENIED_CONFIG`并保持电机关闭，这是预期的安全行为。
 
@@ -125,7 +125,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PD5 | USART2_TX | ROS遥测发送，经现有Link，921600 8N1 |
 | PD6 | USART2_RX | ROS命令接收，经现有Link，921600 8N1 |
 | PC10 | UART4_TX | 语音模块发送，9600 8N1，只发不收 |
-| PC12 | UART5_TX | RFID调试文本输出，921600 8N1 |
+| PC12 | UART5_TX | 调试串口TX保留，921600 8N1，当前不发送文本 |
 | PD2 | UART5_RX | 调试串口RX保留，当前不接收命令 |
 | PE1 | UART8_TX | RFID读卡器发送，115200 8N1 |
 | PE0 | UART8_RX | RFID读卡器接收，115200 8N1 |
@@ -148,7 +148,7 @@ CubeMX生成文件只负责外设初始化；协议、状态机和控制逻辑�
 | PC6 | TIM3_CH1 | 右编码器A相，硬件x4计数 |
 | PC7 | TIM3_CH2 | 右编码器B相，硬件x4计数 |
 
-串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART2专用于ROS二进制协议，921600 8N1；USART3只保留初始化；UART5输出RFID调试文本，921600 8N1；UART8为115200 8N1读卡器串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
+串口均为3.3V TTL电平，不得直接连接RS-232，也不得让5V TX直接驱动MCU的RX。USART2专用于ROS二进制协议，921600 8N1；USART3只保留初始化；UART5为预留调试串口，921600 8N1，当前无业务收发；UART8为115200 8N1读卡器串口；UART4专用于语音模块，仅PC10发送，9600 8N1，不使用PC11接收。语音模块的播放帧和调用方式如下。
 
 ### UART4语音模块
 
@@ -164,15 +164,7 @@ AA 07 02 ID_H ID_L SUM8
 
 RFID读卡器通过UART8连接，参数为115200、8N1、无硬件流控：`PE1`为MCU TX，连接读卡器RX；`PE0`为MCU RX，连接读卡器TX。读卡任务上电自动启动，按“寻卡 → 认证 → 读取Sector 0 / Block 1”的顺序轮询TypeA卡片。为避免当前模块执行`HALT`后无法被下一轮`0x26`寻卡稳定发现，自动流程不发送HALT。
 
-`rfid_retest`分支通过UART5输出调试文本，格式参考`e7fc755`。电脑USB-TTL的RX连接`PC12`并共地，串口设为`921600 8N1`；仅查看输出不需要连接`PD2`。启动打印`RFID READY`，之后每500ms打印一行：
-
-```text
-NO CARD
-CARD UID=00:01:02:03 DATA=12
-CARD UID=00:01:02:03 DATA=WAIT
-```
-
-`NO CARD`表示当前缓存无卡，不等同于确认读卡器链路正常；`DATA`为Block 1首字节解码的卡号，`WAIT`表示已寻到UID但尚无有效块数据。UART8接收启动失败会打印`NO DATA`。调试仅发送ASCII文本，不接受电脑控制命令，不改变UART8的读卡流程。
+RFID串口调试文本及专用调试BSP已移除，UART5只保留921600 8N1初始化，不自动发送或接收调试数据。读卡状态仍通过任务接口及USART2的`RFID_CARD`消息提供，不依赖调试串口。
 
 其他任务如需读取卡号，包含`rfid_task.h`后调用：
 
@@ -292,17 +284,6 @@ gcc -std=c11 -Wall -Wextra -Werror `
 ./Tests/protocol_vectors.exe
 ```
 
-验证RFID任务的调试输出、4/7/10字节UID、卡号、认证失败、卡片移除和计时回绕（模拟串口，不需要硬件）：
-
-```powershell
-New-Item -ItemType Directory -Force build | Out-Null
-gcc -std=c11 -Wall -Wextra -Werror `
-  -IApp/Inc -IBSP/Inc -IComponents/Inc -IDrivers/CMSIS/RTOS2/Include `
-  Tests/test_rfid_debug.c App/Src/rfid_task.c Components/Src/rfid_protocol.c `
-  -o build/test_rfid_debug.exe
-./build/test_rfid_debug.exe
-```
-
 ## 首次上电与调试
 
 - 烧录前断开电机电源，确认PA8～PA11均为低电平；首次通电必须架空车轮。
@@ -318,7 +299,7 @@ gcc -std=c11 -Wall -Wextra -Werror `
 
 - RK3588侧ROS 2串口桥接节点不在本仓库中，需要按照`UART_PROTOCOL.md`实现。
 - RFID已完成UART8底层驱动、读卡器协议解析、TypeA UID解码、Sector 0 / Block 1认证读取及任务状态机；状态机包含超时重试、错误退避、卡在场和卡移除处理。
-- RFID任务通过UART5每500ms输出调试文本；其他任务仍通过`RfidTask_GetLastCard()`读取当前卡片状态和卡号。
+- RFID任务不输出串口调试文本；其他任务通过`RfidTask_GetLastCard()`读取当前卡片状态和卡号，USART2仍上报`RFID_CARD`消息。
 - 电机、编码器、IMU和OLED均已按本文档分配；若PCB网络不同，必须同步修改`.ioc`、HAL MSP和BSP绑定。
 - 机械参数为零时不会验收距离、速度和转角精度。
 - AT8236当前按不带`nFAULT`的型号实现；如果实物为AT8236N，应另行分配故障输入并增加外部上拉。

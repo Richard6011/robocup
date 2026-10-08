@@ -8,7 +8,7 @@
 
 2026-09-24 更新：ROS主链路已迁到 USART2 PD5/PD6，经现有 Link / COM9；ASCII调参停用，USART3不参与当前RFID业务。下文旧DMA分配仍保留初始化。
 
-2026-10-08 更新：`rfid_retest`分支按实际接线将读卡链路迁到UART8（PE1 TX、PE0 RX、115200 8N1），调试文本迁到UART5（PC12 TX、PD2 RX、921600 8N1）；两条链路的参数和收发方式不变，USART3只保留初始化。
+2026-10-08 更新：`rfid_retest`分支按实际接线将读卡链路迁到UART8（PE1 TX、PE0 RX、115200 8N1），UART5保留为调试串口（PC12 TX、PD2 RX、921600 8N1）；实机验证后已移除RFID调试文本和专用调试BSP，UART5、USART3只保留初始化。
 
 ## 1. 当前已分配引脚
 
@@ -22,7 +22,7 @@
 | `PD5` | `USART2_TX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输出 | ROS二进制遥测 TX，经Link，921600 8N1 | 已实现 |
 | `PD6` | `USART2_RX` | 复用推挽，`AF7` | 无上下拉，极高速度 | MCU 输入 | ROS二进制命令 RX，经Link，921600 8N1 | 已实现 |
 | `PC10` | `UART4_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 语音模块 RX；9600 8N1，单向发送 | 已实现 |
-| `PC12` | `UART5_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | RFID调试文本输出，921600 8N1 | 已实现 |
+| `PC12` | `UART5_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 调试串口保留，921600 8N1，当前不发送文本 | 保留 |
 | `PD2` | `UART5_RX` | 复用推挽，`AF8` | 上拉，极高速度 | MCU 输入 | 保留初始化，不接收调试命令 | 保留 |
 | `PE1` | `UART8_TX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输出 | 连接RFID读卡器RX，115200 8N1 | 已实现 |
 | `PE0` | `UART8_RX` | 复用推挽，`AF8` | 无上下拉，极高速度 | MCU 输入 | 连接RFID读卡器TX，115200 8N1 | 已实现 |
@@ -82,7 +82,7 @@
 | RX | `PD9` | Host TX | MCU 接收 |
 | GND | — | Host GND | 必须共地 |
 
-当前串口配置：`921600 baud`、`8N1`、无硬件流控、3.3 V TTL。USART3及其DMA只保留初始化，未启动业务传输；RFID调试文本已改由UART5输出。
+当前串口配置：`921600 baud`、`8N1`、无硬件流控、3.3 V TTL。USART3及其DMA只保留初始化，未启动业务传输；RFID不再输出串口调试文本。
 
 连接注意事项：
 
@@ -98,10 +98,10 @@
 |---|---|---|---|---|
 | USART2 | `PD5` | `PD6` | 921600、8N1、无流控 | `huart2`，PID调参与轮速遥测 |
 | UART4 | `PC10` | — | 9600、8N1、无流控 | `huart4`，只发送语音播放帧，`Speaker_Speak()`调用 |
-| UART5 | `PC12` | `PD2` | 921600、8N1、无流控 | `huart5`，RFID调试文本阻塞发送，不接收命令 |
+| UART5 | `PC12` | `PD2` | 921600、8N1、无流控 | `huart5`，预留调试串口，当前无业务收发 |
 | UART8 | `PE1` | `PE0` | 115200、8N1、无流控 | `huart8`，RFID读卡器中断接收和阻塞发送 |
 
-USART2、UART5和UART8使用独立外设；USART2由ROS任务收发二进制协议，UART8由RFID任务完成中断接收、寻卡、认证和Block 1读取，UART5每500ms输出卡片状态。RFID任务上电自动启动，读卡成功后不发送HALT，以保持当前模块的连续寻卡稳定性。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。USART2/UART8连接要求为3.3V TTL、TX/RX交叉、GND共地；调试电脑的USB-TTL RX接PC12并共地，只查看输出无需连接PD2；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
+USART2、UART5和UART8使用独立外设；USART2由ROS任务收发二进制协议并上报`RFID_CARD`，UART8由RFID任务完成中断接收、寻卡、认证和Block 1读取，UART5仅保留初始化。RFID任务上电自动启动，读卡成功后不发送HALT，以保持当前模块的连续寻卡稳定性。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。USART2/UART8连接要求为3.3V TTL、TX/RX交叉、GND共地；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
 
 语音帧固定为`AA 07 02 ID_H ID_L SUM8`，总长6字节；`SUM8`为前5字节求和的低8位。当前`Audioname_t`仅允许`ARRIVE_1`～`ARRIVE_12`，非法编号不会发送。
 
@@ -270,7 +270,7 @@ PA13 和 PA14 保留给 SWD，不得分配给 PWM、编码器、SPI、I²C、ADC
 - [ ] 测量 PA1 复位和初始化后的电平，确认 LED 低电平点亮。
 - [ ] 测量 K1/K2 释放为高、按下为低。
 - [ ] 确认 USB-UART 为 3.3 V TTL、TX/RX 交叉、GND 共地。
-- [ ] 短接PD5/PD6进行921600回环测试；连接读卡器到PE1/PE0并确认115200返回帧；电脑RX接PC12确认921600调试文本；UART4连接语音模块RX并检查9600波形和6字节播放帧。
+- [ ] 短接PD5/PD6进行921600回环测试；连接读卡器到PE1/PE0并确认115200返回帧及USART2上报的`RFID_CARD`；UART5当前不发送调试文本；UART4连接语音模块RX并检查9600波形和6字节播放帧。
 - [ ] 确认 PB2、PB6、PD11、PD12、PD13、PE2 未被新功能占用。
 - [ ] 找到 W25QXX CS 并确认上电默认无效。
 - [ ] 确认 25 MHz HSE 晶振起振，测量或通过 `HSERDY` 确认就绪。

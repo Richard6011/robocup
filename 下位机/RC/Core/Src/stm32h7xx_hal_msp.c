@@ -249,7 +249,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
-    /* 调试串口：PC12=UART5_TX、PD2=UART5_RX，阻塞发送RFID状态文本。 */
+    /* 调试串口：PC12=UART5_TX、PD2=UART5_RX，保留初始化，当前无业务收发。 */
     GPIO_InitStruct.Pin = GPIO_PIN_12;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
