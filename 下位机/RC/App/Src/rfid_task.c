@@ -1,9 +1,11 @@
 #include "rfid_task.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "cmsis_os2.h"
 #include "monotonic_time.h"
+#include "rfid_debug_uart_bsp.h"
 #include "rfid_protocol.h"
 #include "rfid_uart_bsp.h"
 
@@ -12,6 +14,7 @@
 #define RFID_TASK_RETRY_PERIOD_MS 100U
 #define RFID_TASK_ERROR_RETRY_MS 1000U
 #define RFID_TASK_READ_PERIOD_MS 5U
+#define RFID_TASK_STATUS_PERIOD_MS 500U
 #define RFID_TASK_CARD_LOST_TIMEOUT_MS 1200U
 #define RFID_TASK_MAX_RETRIES 3U
 
@@ -141,6 +144,41 @@ static void update_card_absence(void) {
   (void)osKernelRestoreLock(lock_state);
 }
 
+static void report_card_status(void) {
+  static const char hex[] = "0123456789ABCDEF";
+  RfidCardInfo card;
+  char text[80];
+  size_t length = sizeof("CARD UID=") - 1U;
+  int suffix_length;
+  int32_t lock_state;
+
+  /* 只在调度器锁内复制快照，解锁后再格式化和发送，避免阻塞任务调度。 */
+  lock_state = osKernelLock();
+  memcpy(&card, &s_last_card, sizeof(card));
+  (void)osKernelRestoreLock(lock_state);
+  if ((card.card_present == 0U) || (card.uid_valid == 0U)) {
+    RfidDebugUart_Write("NO CARD\r\n", sizeof("NO CARD\r\n") - 1U);
+    return;
+  }
+
+  /* UID最长10字节，整行输出以保持与旧版调试文本相同的格式。 */
+  memcpy(text, "CARD UID=", length);
+  for (uint8_t i = 0U; i < card.uid_length; ++i) {
+    if (i != 0U) text[length++] = ':';
+    text[length++] = hex[card.uid[i] >> 4U];
+    text[length++] = hex[card.uid[i] & 0x0FU];
+  }
+  if (card.block_valid != 0U)
+    suffix_length = snprintf(&text[length], sizeof(text) - length,
+                             " DATA=%u\r\n", (unsigned)card.checkpoint_id);
+  else
+    suffix_length = snprintf(&text[length], sizeof(text) - length,
+                             " DATA=WAIT\r\n");
+  if ((suffix_length > 0) &&
+      ((size_t)suffix_length < sizeof(text) - length))
+    RfidDebugUart_Write(text, length + (size_t)suffix_length);
+}
+
 static void schedule_retry(RfidTaskState *state, uint32_t *deadline_ms,
                            uint8_t *retry_count, const char *reason) {
   if ((state == 0) || (deadline_ms == 0) || (retry_count == 0)) return;
@@ -189,8 +227,8 @@ static void handle_frame(const RfidProtocolFrame *frame, RfidTaskState *state,
                          uint8_t *retry_count) {
   uint8_t block[16];
 
-  if ((frame == 0) || (state == 0) || (next_index == 0U) ||
-      (pending_index == 0U) || (deadline_ms == 0) || (next_poll == 0) ||
+  if ((frame == 0) || (state == 0) || (next_index == 0) ||
+      (pending_index == 0) || (deadline_ms == 0) || (next_poll == 0) ||
       (retry_count == 0))
     return;
   if (frame->index != *pending_index) return;
@@ -235,16 +273,21 @@ void RfidTask(void *argument) {
   uint8_t retry_count = 0U;
   RfidTaskState state = RFID_TASK_STATE_STARTUP;
   uint32_t next_poll = 0U;
+  uint32_t next_status = 0U;
   uint32_t deadline_ms = 0U;
   (void)argument;
 
   memset(&s_last_card, 0, sizeof(s_last_card));
+  RfidDebugUart_Start();
+  RfidDebugUart_Write("RFID READY\r\n", sizeof("RFID READY\r\n") - 1U);
   RfidProtocolParser_Init(&parser);
   if (RfidUartBsp_Start() == 0U) {
+    RfidDebugUart_Write("NO DATA\r\n", sizeof("NO DATA\r\n") - 1U);
     for (;;) (void)osDelay(1000U);
   }
 
   set_state(&state, RFID_TASK_STATE_IDLE);
+  next_status = now_ms() + RFID_TASK_STATUS_PERIOD_MS;
   for (;;) {
     size_t length;
     size_t i;
@@ -299,6 +342,10 @@ void RfidTask(void *argument) {
         schedule_retry(&state, &deadline_ms, &retry_count, "REQUEST_SEND");
       }
       next_poll = now + RFID_TASK_POLL_PERIOD_MS;
+    }
+    if ((int32_t)(now - next_status) >= 0) {
+      report_card_status();
+      next_status = now + RFID_TASK_STATUS_PERIOD_MS;
     }
     (void)osDelay(RFID_TASK_READ_PERIOD_MS);
   }
