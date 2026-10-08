@@ -13,9 +13,9 @@ bool Speaker_Speak(Audioname_t audioname) {
   uint16_t audio_id = (uint16_t)audioname;
   uint8_t frame[SPEAKER_FRAME_SIZE];
 
-  /* 当前只注册1～12号音频，非法编号不能下发给语音模块。 */
+  /* 当前注册1～32号音频，非法编号不能下发给语音模块。 */
   if ((audio_id < (uint16_t)ARRIVE_1) ||
-      (audio_id > (uint16_t)ARRIVE_12)) {
+      (audio_id > (uint16_t)ITEM_10)) {
     return false;
   }
 

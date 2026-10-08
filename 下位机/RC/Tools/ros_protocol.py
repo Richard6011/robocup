@@ -75,8 +75,8 @@ def motion_payload(action: int, quarters: int = 0, speed_mmps: int = 0,
 
 def speech_payload(audio_id: int) -> bytes:
     """Build the one-byte SPEAK_AUDIO payload for a pre-recorded clip."""
-    if not 1 <= audio_id <= 12:
-        raise ValueError("audio_id must be between 1 and 12")
+    if not 1 <= audio_id <= 32:
+        raise ValueError("audio_id must be between 1 and 32")
     return bytes((audio_id,))
 
 

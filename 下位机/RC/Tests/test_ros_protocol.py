@@ -12,6 +12,15 @@ from Tools.ros_keyboard_control import KeyboardController
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_speech_payload(self):
+        for audio_id in range(1, 33):
+            with self.subTest(audio_id=audio_id):
+                self.assertEqual(p.speech_payload(audio_id), bytes((audio_id,)))
+        for audio_id in (-1, 0, 33, 255):
+            with self.subTest(audio_id=audio_id):
+                with self.assertRaises(ValueError):
+                    p.speech_payload(audio_id)
+
     def test_vectors_and_stream(self):
         self.assertEqual(p.encode_frame(p.MSG_HELLO_REQ, b"\x01"),
                          bytes.fromhex("55 aa 01 01 01 79"))

@@ -276,7 +276,7 @@ static void process_frame(const UartProtocolFrame *frame, uint64_t received_us) 
       } else if (frame->payload_length != 1U) {
         enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
       } else if ((frame->payload[0] < (uint8_t)ARRIVE_1) ||
-                 (frame->payload[0] > (uint8_t)ARRIVE_12)) {
+                 (frame->payload[0] > (uint8_t)ITEM_10)) {
         enqueue_ack(frame, UART_ACK_BAD_PAYLOAD);
       } else if (Speaker_Speak((Audioname_t)frame->payload[0])) {
         enqueue_ack(frame, UART_ACK_OK);
