@@ -293,7 +293,7 @@ Capabilities 为 8 位位图：bit0=MOTOR，bit1=ENCODER，bit2=IMU，bit3=OLED�
 
 ### 4.7 `RFID_CARD`（`0x95`，3 字节）
 
-UART5 读卡任务已经解析出的结果。本帧无 ACK。未 ARM 也发送。卡号是扇区 0、Block 1 的第 0 字节，有效巡逻点为 `0x01`–`0x0C`。
+UART8 读卡任务已经解析出的结果。本帧无 ACK。未 ARM 也发送。卡号是扇区 0、Block 1 的第 0 字节，有效巡逻点为 `0x01`–`0x0C`。
 
 | 偏移 | 长度 | 类型 | 字段 | 说明 |
 |---:|---:|---|---|---|

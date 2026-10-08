@@ -80,7 +80,7 @@ uint32_t RosUartBsp_RxOverflowCount(void) { return s_overflow_count; }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
   uint32_t next;
-  if (huart->Instance == UART5) {
+  if (huart->Instance == UART8) {
     RfidUartBsp_OnRxCompleteFromISR();
     return;
   }
@@ -109,7 +109,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
-  if (huart->Instance == UART5) {
+  if (huart->Instance == UART8) {
     RfidUartBsp_OnErrorFromISR();
     return;
   }

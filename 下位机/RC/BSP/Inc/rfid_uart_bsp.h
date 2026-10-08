@@ -4,10 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* UART5读卡器底层接收缓冲大小，协议层只需要读取连续字节流。 */
+/* UART8读卡器底层接收缓冲大小，协议层只需要读取连续字节流。 */
 #define RFID_UART_BSP_RX_BUFFER_SIZE 128U
 
-/* 启动PC12/PD2的中断接收。 */
+/* 启动PE1/PE0、115200 8N1的中断接收。 */
 uint8_t RfidUartBsp_Start(void);
 void RfidUartBsp_Stop(void);
 
@@ -18,7 +18,7 @@ size_t RfidUartBsp_Read(uint8_t *data, size_t capacity, uint8_t *overflowed);
 uint8_t RfidUartBsp_Write(const uint8_t *data, size_t length,
                           uint32_t timeout_ms);
 
-/* 由公共HAL串口回调转发，函数只在UART5中断上下文调用。 */
+/* 由公共HAL串口回调转发，函数只在UART8中断上下文调用。 */
 void RfidUartBsp_OnRxCompleteFromISR(void);
 void RfidUartBsp_OnErrorFromISR(void);
 

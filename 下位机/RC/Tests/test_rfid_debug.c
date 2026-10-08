@@ -1,4 +1,4 @@
-/* Host-only RFID task tests: simulated UART5 replies and USART3 text output. */
+/* Host-only RFID task tests: simulated UART8 replies and UART5 text output. */
 #include <assert.h>
 #include <setjmp.h>
 #include <stdbool.h>

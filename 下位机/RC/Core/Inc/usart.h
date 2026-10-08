@@ -11,6 +11,7 @@ extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart3;
 extern UART_HandleTypeDef huart4;
 extern UART_HandleTypeDef huart5;
+extern UART_HandleTypeDef huart8;
 extern DMA_HandleTypeDef hdma_usart3_rx;
 extern DMA_HandleTypeDef hdma_usart3_tx;
 
@@ -20,8 +21,10 @@ void MX_USART2_UART_Init(void);
 void MX_USART3_UART_Init(void);
 /* 语音模块串口：PC10=TX，只发送，9600 8N1。 */
 void MX_UART4_Init(void);
-/* 通用辅助串口：PC12=TX、PD2=RX，默认 115200 8N1。 */
+/* RFID调试串口：PC12=TX、PD2=RX，921600 8N1。 */
 void MX_UART5_Init(void);
+/* 读卡器串口：PE1=TX、PE0=RX，115200 8N1，中断接收。 */
+void MX_UART8_Init(void);
 
 #ifdef __cplusplus
 }

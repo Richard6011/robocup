@@ -1,4 +1,4 @@
-/* UART5读卡器板级支持：提供中断接收、环形缓冲和阻塞发送接口。 */
+/* UART8读卡器板级支持：提供中断接收、环形缓冲和阻塞发送接口。 */
 #include "rfid_uart_bsp.h"
 
 #include <string.h>
@@ -7,7 +7,7 @@
 
 /* HAL每次中断接收使用的单字节临时缓冲。 */
 static uint8_t s_rx_byte;
-/* 中断生产、任务消费的UART5接收环形缓冲。 */
+/* 中断生产、任务消费的UART8接收环形缓冲。 */
 static uint8_t s_rx_buffer[RFID_UART_BSP_RX_BUFFER_SIZE];
 static volatile uint32_t s_rx_head;
 static volatile uint32_t s_rx_tail;
@@ -23,7 +23,7 @@ uint8_t RfidUartBsp_Start(void) {
   s_started = 1U;
   memset(s_rx_buffer, 0, sizeof(s_rx_buffer));
 
-  if (HAL_UART_Receive_IT(&huart5, &s_rx_byte, 1U) != HAL_OK) {
+  if (HAL_UART_Receive_IT(&huart8, &s_rx_byte, 1U) != HAL_OK) {
     s_started = 0U;
     return 0U;
   }
@@ -32,7 +32,7 @@ uint8_t RfidUartBsp_Start(void) {
 
 void RfidUartBsp_Stop(void) {
   /* 停止HAL接收，后续中断回调只保留，不再写入缓冲区。 */
-  if (s_started != 0U) (void)HAL_UART_AbortReceive(&huart5);
+  if (s_started != 0U) (void)HAL_UART_AbortReceive(&huart8);
   s_started = 0U;
   s_rx_restart_required = 0U;
 }
@@ -45,10 +45,10 @@ size_t RfidUartBsp_Read(uint8_t *data, size_t capacity, uint8_t *overflowed) {
 
   if (s_rx_restart_required != 0U) {
     /* 丢弃当前不完整数据，先恢复接收，再由上层重新寻找协议帧头。 */
-    (void)HAL_UART_AbortReceive(&huart5);
+    (void)HAL_UART_AbortReceive(&huart8);
     s_rx_tail = s_rx_head;
     s_rx_restart_required = 0U;
-    if (HAL_UART_Receive_IT(&huart5, &s_rx_byte, 1U) != HAL_OK)
+    if (HAL_UART_Receive_IT(&huart8, &s_rx_byte, 1U) != HAL_OK)
       s_rx_restart_required = 1U;
     if (overflowed != 0) *overflowed = 1U;
     return 0U;
@@ -68,7 +68,7 @@ uint8_t RfidUartBsp_Write(const uint8_t *data, size_t length,
   if ((data == 0) || (length == 0U) || (length > UINT16_MAX) ||
       (s_started == 0U))
     return 0U;
-  return HAL_UART_Transmit(&huart5, (uint8_t *)data, (uint16_t)length,
+  return HAL_UART_Transmit(&huart8, (uint8_t *)data, (uint16_t)length,
                            timeout_ms) == HAL_OK;
 }
 
@@ -85,7 +85,7 @@ void RfidUartBsp_OnRxCompleteFromISR(void) {
     s_rx_head = next;
   }
 
-  if (HAL_UART_Receive_IT(&huart5, &s_rx_byte, 1U) != HAL_OK) {
+  if (HAL_UART_Receive_IT(&huart8, &s_rx_byte, 1U) != HAL_OK) {
     s_rx_restart_required = 1U;
   }
 }
