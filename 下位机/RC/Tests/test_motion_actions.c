@@ -10,6 +10,9 @@
 
 static ImuState s_imu;
 static ChassisConfig s_chassis;
+static Audioname_t s_spoken_audio;
+static unsigned s_speaker_calls;
+static bool s_speaker_success;
 static float wrapped(float yaw);
 static void init_test(void);
 static void test_continuous(void);
@@ -19,6 +22,7 @@ static void test_finite_forward_uses_commanded_heading(void);
 static void test_interruption(void);
 static void test_result_queue(void);
 static void test_wire(void);
+static void test_speech_wire(void);
 static void push_action(uint8_t action);
 static UartProtocolFrame next_frame(void);
 
@@ -36,7 +40,9 @@ int main(void) {
   test_interruption();
   test_result_queue();
   test_wire();
+  test_speech_wire();
   puts("motion actions: continuous/refresh/STOP/heading/90-720deg/results/wire PASS");
+  puts("speech wire: IDs 1-32/bounds/HELLO/payload/UART failure PASS");
   return 0;
 }
 
@@ -64,8 +70,9 @@ uint8_t RfidTask_GetLastCard(uint8_t *card_number) {
   return 0U;
 }
 bool Speaker_Speak(Audioname_t audioname) {
-  (void)audioname;
-  return true;
+  s_spoken_audio = audioname;
+  ++s_speaker_calls;
+  return s_speaker_success;
 }
 void CarApp_EnterFault(FaultCode code, uint32_t ms, uint32_t detail) {
   (void)code; (void)ms; (void)detail; MotionController_Stop();
@@ -84,6 +91,9 @@ static void init_test(void) {
   s_chassis.wheel_base_m = 0.11F;
   MotionController_Init(&s_chassis);
   RosLink_Init(123U);
+  s_spoken_audio = (Audioname_t)0;
+  s_speaker_calls = 0U;
+  s_speaker_success = true;
 }
 
 static void test_continuous(void) {
@@ -328,4 +338,55 @@ static void test_wire(void) {
   frame = next_frame();
   assert(frame.message_type == UART_MSG_MOTION_RESULT);
   assert(frame.payload[2] == MOTION_RESULT_INTERRUPTED);
+}
+
+static void push_speech_frame(uint8_t type, uint8_t payload_length, uint8_t value) {
+  UartProtocolFrame frame = {0};
+  uint8_t encoded[32];
+  size_t length, i;
+  frame.message_type = type;
+  frame.payload_length = payload_length;
+  frame.payload[0] = value;
+  length = UartProtocol_Encode(&frame, encoded, sizeof(encoded));
+  assert(length != 0U);
+  for (i = 0U; i < length; ++i) RosLink_ProcessByte(encoded[i], 1000U);
+}
+
+static void check_speech_ack(UartAckResult result) {
+  UartProtocolFrame frame = next_frame();
+  assert(frame.message_type == UART_MSG_ACK && frame.payload_length == 2U);
+  assert(frame.payload[0] == UART_MSG_SPEAK_AUDIO && frame.payload[1] == result);
+}
+
+static void test_speech_wire(void) {
+  const uint8_t invalid_ids[] = {0U, 33U, 255U};
+  UartProtocolFrame frame;
+  unsigned id, i;
+  init_test();
+  push_speech_frame(UART_MSG_SPEAK_AUDIO, 1U, 13U);
+  check_speech_ack(UART_ACK_VERSION_MISMATCH);
+  assert(s_speaker_calls == 0U);
+
+  push_speech_frame(UART_MSG_HELLO_REQ, 1U, UART_PROTOCOL_VERSION);
+  frame = next_frame();
+  assert(frame.message_type == UART_MSG_HELLO_INFO);
+  for (id = 1U; id <= 32U; ++id) {
+    push_speech_frame(UART_MSG_SPEAK_AUDIO, 1U, (uint8_t)id);
+    check_speech_ack(UART_ACK_OK);
+    assert((unsigned)s_spoken_audio == id && s_speaker_calls == id);
+  }
+  for (i = 0U; i < sizeof(invalid_ids) / sizeof(invalid_ids[0]); ++i) {
+    push_speech_frame(UART_MSG_SPEAK_AUDIO, 1U, invalid_ids[i]);
+    check_speech_ack(UART_ACK_BAD_PAYLOAD);
+  }
+  push_speech_frame(UART_MSG_SPEAK_AUDIO, 0U, 13U);
+  check_speech_ack(UART_ACK_BAD_PAYLOAD);
+  push_speech_frame(UART_MSG_SPEAK_AUDIO, 2U, 23U);
+  check_speech_ack(UART_ACK_BAD_PAYLOAD);
+  assert(s_speaker_calls == 32U);
+
+  s_speaker_success = false;
+  push_speech_frame(UART_MSG_SPEAK_AUDIO, 1U, 32U);
+  check_speech_ack(UART_ACK_BUSY);
+  assert(s_spoken_audio == ITEM_10 && s_speaker_calls == 33U);
 }

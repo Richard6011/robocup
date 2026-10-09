@@ -103,7 +103,7 @@
 
 USART2、UART5和UART8使用独立外设；USART2由ROS任务收发二进制协议并上报`RFID_CARD`，UART8由RFID任务完成中断接收、寻卡、认证和Block 1读取，UART5仅保留初始化。RFID任务上电自动启动，读卡成功后不发送HALT，以保持当前模块的连续寻卡稳定性。UART4只初始化PC10 TX，PC11不再复用；语音帧由`Drivers/Src/speaker.c`通过HAL阻塞发送。USART2/UART8连接要求为3.3V TTL、TX/RX交叉、GND共地；UART4连接为`PC10 -> 语音模块RX`并共地，禁止RS-232电平和5V输入。
 
-语音帧固定为`AA 07 02 ID_H ID_L SUM8`，总长6字节；`SUM8`为前5字节求和的低8位。当前`Audioname_t`仅允许`ARRIVE_1`～`ARRIVE_12`，非法编号不会发送。
+语音帧固定为`AA 07 02 ID_H ID_L SUM8`，总长6字节；`SUM8`为前5字节求和的低8位。当前`Audioname_t`允许1～32号音频：`ARRIVE_1`～`ARRIVE_12`为巡逻点到达提示，`SUSPECT_1`～`SUSPECT_10`对应13～22号，`ITEM_1`～`ITEM_10`对应23～32号，非法编号不会发送。
 
 ### 2.5 PB8/PB9 / SSD1306 I²C1
 

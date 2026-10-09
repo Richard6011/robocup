@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* 语音模块中预先录制的到达提示音编号。枚举值必须与音频文件编号一致。 */
+/* 语音模块中预先录制的音频编号。枚举值必须与音频文件编号一致。 */
 typedef enum {
   ARRIVE_1 = 1,
   ARRIVE_2 = 2,
@@ -18,7 +18,29 @@ typedef enum {
   ARRIVE_9 = 9,
   ARRIVE_10 = 10,
   ARRIVE_11 = 11,
-  ARRIVE_12 = 12
+  ARRIVE_12 = 12,
+  /* 13～22号音频：嫌疑人1～10。 */
+  SUSPECT_1 = 13,
+  SUSPECT_2 = 14,
+  SUSPECT_3 = 15,
+  SUSPECT_4 = 16,
+  SUSPECT_5 = 17,
+  SUSPECT_6 = 18,
+  SUSPECT_7 = 19,
+  SUSPECT_8 = 20,
+  SUSPECT_9 = 21,
+  SUSPECT_10 = 22,
+  /* 23～32号音频：物品1～10。 */
+  ITEM_1 = 23,
+  ITEM_2 = 24,
+  ITEM_3 = 25,
+  ITEM_4 = 26,
+  ITEM_5 = 27,
+  ITEM_6 = 28,
+  ITEM_7 = 29,
+  ITEM_8 = 30,
+  ITEM_9 = 31,
+  ITEM_10 = 32
 } Audioname_t;
 
 /*
