@@ -1,0 +1,70 @@
+# 仅 --culvert-stop 使用，同时识别障碍物与涵洞。新模型类别顺序由用户确认不变。
+model:
+  id: bisaidetect
+  path: models/obstacle/best.rknn
+  sha256: 102863be9092a6e6eaadbb12d9e61e97faaecf5740ff85dd9d2f825717997947
+  verify_sha256: true
+  task: detect
+  core_mask: "0"  # 此处填核编号；加载器转成位掩码 1，SEG 使用核 1、2。
+  input: {name: images, size: 640, layout: nhwc, dtype: uint8, color: rgb}
+  classes:
+    count: 4
+    # 编号 0/1/2/3 分别为禁入标牌/施工警示牌/栅栏/涵洞，用户已确认。
+    names: [禁入标牌, 施工警示牌, 栅栏, 涵洞]
+  outputs:
+    strides: [8, 16, 32]
+    reg_max: 16
+    order: [box, cls, score_sum]
+    heads:
+      - {box: [1, 64, 80, 80], cls: [1, 4, 80, 80], score_sum: [1, 1, 80, 80]}
+      - {box: [1, 64, 40, 40], cls: [1, 4, 40, 40], score_sum: [1, 1, 40, 40]}
+      - {box: [1, 64, 20, 20], cls: [1, 4, 20, 20], score_sum: [1, 1, 20, 20]}
+detect: {camera_role: navigation_camera, conf_thres: 0.45, iou_thres: 0.5, class_aware_nms: true}
+hard_block:
+  confirm_frames: 3
+  min_score: 0.45
+  min_box_area_ratio: 0.002
+  min_bottom_ratio: 0.35
+  corridor_left_ratio: 0.20
+  corridor_right_ratio: 0.80
+  min_corridor_overlap: 0.30
+  min_track_iou: 0.20
+class_mapping:
+  verified: true
+  model_sha256: 102863be9092a6e6eaadbb12d9e61e97faaecf5740ff85dd9d2f825717997947
+  culvert_class_id: 3
+  hard_block_class_ids: [0, 1, 2]
+  # 旧录像证据属于旧模型；本次映射依据用户确认。
+  evidence_video: null
+  evidence_seconds: {}
+culvert:
+  length_m: 0.27
+  # 临时试验值：入口、中央、出口沿行驶方向统一提前 7 cm；尚未实车验收。
+  entry_distance_bias_m: -0.07
+  min_distance_m: 0.10
+  max_distance_m: 0.60
+  max_lateral_m: 0.10
+  max_heading_rad: 0.10
+  confirm_frames: 3
+  position_spread_m: 0.05
+  odom_timeout_s: 0.50
+  stop_margin_m: 0.01
+  stop_error_m: 0.05
+  stop_ack_timeout_s: 2.0
+  settle_s: 2.0
+  settle_timeout_s: 5.0
+  stable_position_m: 0.01
+  stable_yaw_rad: 0.03
+  task_s: 5.0
+  enter_extra_s: 2.0
+  reacquire_frames: 3
+  reacquire_timeout_s: 5.0
+calibration:
+  # 未提供现场四点数据；默认拒绝自动停车。
+  # 仅显式传 --culvert-estimated-camera 时，用 --config 的原相机参数试运行；不修改 verified。
+  verified: false
+  ground_contact_verified: false
+  origin: navigation_camera_ground_projection
+  image_size: [1280, 720]
+  image_points: []
+  ground_points_m: []

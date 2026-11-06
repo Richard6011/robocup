@@ -1,0 +1,13 @@
+flowchart LR
+  A["BGR 帧 H×W×3"] --> B["letterbox：640×640 RGB uint8"]
+  B --> C["RKNN/ONNX outputs：pred + proto"]
+  C --> D["置信度过滤、NMS、coeff @ proto、sigmoid"]
+  D --> E["原图 0/255 mask"]
+  E --> F["Ipm.warp_to_bev：最近邻"]
+  F --> G["BEV mask：X 向右、Y 向前"]
+  G --> H["路宽先验中心线 (x_m,y_m)"]
+  H --> I["EMA：按 Y 匹配平滑 X"]
+  I --> J["预瞄点"]
+  J --> K["v、omega"]
+  K --> L["状态机仲裁"]
+  L --> M["CMD_VEL 或 MOTION_ACTION"]

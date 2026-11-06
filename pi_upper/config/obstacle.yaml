@@ -1,0 +1,53 @@
+# 障碍物检测运行配置。前视导航相机加载，与道路分割分开。
+# 权重由 RKNN-Toolkit2 2.3.2 导出，目标 rk3588。类别名不在 .rknn 里。
+
+model:
+  id: bisaidetect
+  path: models/obstacle/best.rknn
+  sha256: 102863be9092a6e6eaadbb12d9e61e97faaecf5740ff85dd9d2f825717997947
+  task: detect
+  # 检测配置填核编号 "0"；加载器转成位掩码 1。SEG 使用核 1、2。
+  core_mask: "0"
+  input:
+    name: images
+    size: 640
+    # 板端按 uint8 NHWC、RGB 喂入。Runtime 内部做 mean=0、std=255，等价于 /255。
+    layout: nhwc
+    dtype: uint8
+    color: rgb
+  # 检测头未融合进后处理。三个 stride，每个输出：DFL 框、类别、类别和。
+  classes:
+    count: 4
+    # 与训练 data.yaml 的 names 顺序一致后再填。空列表表示名字尚未核对。
+    names: [禁入标牌, 施工警示牌, 栅栏, 涵洞]
+  outputs:
+    strides: [8, 16, 32]
+    reg_max: 16
+    order: [box, cls, score_sum]
+    heads:
+      - box: [1, 64, 80, 80]
+        cls: [1, 4, 80, 80]
+        score_sum: [1, 1, 80, 80]
+      - box: [1, 64, 40, 40]
+        cls: [1, 4, 40, 40]
+        score_sum: [1, 1, 40, 40]
+      - box: [1, 64, 20, 20]
+        cls: [1, 4, 20, 20]
+        score_sum: [1, 1, 20, 20]
+
+detect:
+  camera_role: navigation_camera
+  conf_thres: 0.45
+  iou_thres: 0.5
+
+# 检测框到“当前道路整边堵塞”的判定。比例均相对原始图像宽高。
+# 确认后一直锁存，进入下一条道路时由上层显式 reset。
+hard_block:
+  confirm_frames: 3
+  min_score: 0.45
+  min_box_area_ratio: 0.002
+  min_bottom_ratio: 0.35
+  corridor_left_ratio: 0.20
+  corridor_right_ratio: 0.80
+  min_corridor_overlap: 0.30
+  min_track_iou: 0.20

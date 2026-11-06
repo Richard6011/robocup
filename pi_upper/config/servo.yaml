@@ -1,0 +1,8 @@
+# 当前接线使用 PWM14_M0；不是旧文档中的 Pin 7 / PWM14_M2。
+# 开机准备服务按 live DT 核实芯片，并建立固定链接；不依赖 pwmchip 编号。
+pwm_route: PWM14_M0
+pwmchip: /run/pi-upper-pwm14m0
+channel: 0
+period_us: 20000
+min_pulse_us: 500
+max_pulse_us: 2500
