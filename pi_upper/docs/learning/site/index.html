@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pi_upper 机器人学习门户</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <p class="eyebrow">OFFLINE LEARNING PORTAL</p>
+    <h1>pi_upper 机器人技术学习系统</h1>
+    <p>沿真实源码学习：视觉、BEV、控制、拓扑、UART 与调试。</p>
+    <a class="button" href="../README.md">打开 Markdown 总入口</a>
+  </header>
+
+  <main class="layout">
+    <section class="card">
+      <h2>推荐顺序</h2>
+      <ol class="chapters">
+        <li><label><input type="checkbox" data-progress="01"> <a href="../01-system-overview.md">系统总览</a><small>任务、模块、端到端数据流</small></label></li>
+        <li><label><input type="checkbox" data-progress="02"> <a href="../02-vision-rknn.md">视觉与 RKNN</a><small>mask、后处理、NPU context</small></label></li>
+        <li><label><input type="checkbox" data-progress="03"> <a href="../03-camera-geometry-bev.md">相机几何与 BEV</a><small>坐标、单应、路宽先验</small></label></li>
+        <li><label><input type="checkbox" data-progress="04"> <a href="../04-control.md">视觉控制</a><small>Pure Pursuit、状态机接管</small></label></li>
+        <li><label><input type="checkbox" data-progress="05"> <a href="../05-topology-state-machine.md">拓扑与状态机</a><small>覆盖、封边、到点</small></label></li>
+        <li><label><input type="checkbox" data-progress="06"> <a href="../06-uart-cpp-stm32.md">UART / C++ / STM32</a><small>帧、会话、文本桥</small></label></li>
+        <li><label><input type="checkbox" data-progress="07"> <a href="../07-engineering-debugging.md">工程与调试</a><small>断点、日志、问题定位</small></label></li>
+        <li><label><input type="checkbox" data-progress="08"> <a href="../08-evidence-timeline.md">时间线与证据</a><small>Git、实验、边界</small></label></li>
+      </ol>
+      <div class="progress"><span id="progressBar"></span></div>
+      <p id="progressText" class="muted"></p>
+    </section>
+
+    <section class="card grid-two">
+      <div>
+        <h2>一帧数据流</h2>
+        <pre>BGR
+  ↓ 分割 mask
+  ↓ IPM / BEV
+  ↓ 中心线 + EMA
+  ↓ Pure Pursuit
+  ↓ 状态机
+  ↓ CMD_VEL / ACTION</pre>
+      </div>
+      <div>
+        <h2>关键概念</h2>
+        <ul>
+          <li>X 向右、Y 向前；左转角速度为正</li>
+          <li>道路分割保留像素形状，检测框用于障碍</li>
+          <li>连续速度与有限动作互斥</li>
+          <li>事实、推断、未知分开记录</li>
+        </ul>
+        <a href="../quick-reference.md">打开速查表 →</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>自测</h2>
+      <div class="quiz" data-answer="b">
+        <p><strong>1.</strong> 为什么 mask 的 BEV warp 建议使用最近邻插值？</p>
+        <button data-choice="a">让边缘更平滑</button>
+        <button data-choice="b">避免二值道路边界变成灰度混合</button>
+        <button data-choice="c">提高 NPU 算力</button>
+        <p class="quiz-result" aria-live="polite"></p>
+      </div>
+      <div class="quiz" data-answer="c">
+        <p><strong>2.</strong> 障碍确认后 RouteAgent 首先要求什么？</p>
+        <button data-choice="a">直接跳到新边</button>
+        <button data-choice="b">原地 180° 掉头</button>
+        <button data-choice="c">回到当前边入口再重规划</button>
+        <p class="quiz-result" aria-live="polite"></p>
+      </div>
+      <a href="../exercises.md">查看完整题目与解析 →</a>
+    </section>
+
+    <section class="card">
+      <h2>可编辑图源</h2>
+      <div class="diagram-links">
+        <a href="../diagrams/architecture.mmd">系统架构</a>
+        <a href="../diagrams/data-flow.mmd">数据流</a>
+        <a href="../diagrams/vision-bev.mmd">视觉与 BEV</a>
+        <a href="../diagrams/state-machine.mmd">状态机</a>
+        <a href="../diagrams/uart-sequence.mmd">UART 时序</a>
+        <a href="../diagrams/call-chain.mmd">调用链</a>
+      </div>
+    </section>
+  </main>
+  <footer>知识正文在 Markdown；本页面只保存本机学习进度，不联网、不加载 CDN。</footer>
+  <script src="app.js"></script>
+</body>
+</html>

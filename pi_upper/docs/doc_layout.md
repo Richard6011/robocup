@@ -2,6 +2,23 @@
 
 本仓库手写文档的地图，每个文档一行介绍。
 
+## 学习系统
+
+- `docs/learning/README.md` — 以当前源码为证据的学习入口、学习路线与系统总览。
+- `docs/learning/00-audit.md` — 仓库资产审计、当前实现/规划稿冲突与证据缺口。
+- `docs/learning/01-system-overview.md` — 任务、模块、端到端数据流和安全运行边界。
+- `docs/learning/02-vision-rknn.md` — YOLO-seg、RKNN 输入输出、后处理、NPU context 与性能边界。
+- `docs/learning/03-camera-geometry-bev.md` — 相机模型、IPM/BEV、中心线、路宽先验与 EMA。
+- `docs/learning/04-control.md` — Pure Pursuit、速度/角速度符号、路口接管与安全停车。
+- `docs/learning/05-topology-state-machine.md` — 拓扑、覆盖规划、状态机和障碍封边重规划。
+- `docs/learning/06-uart-cpp-stm32.md` — UART 帧、codec、Session、文本桥与 STM32 边界。
+- `docs/learning/07-engineering-debugging.md` — Python/C++/GUI 工程组织、断点和故障排查。
+- `docs/learning/08-evidence-timeline.md` — Git/实验驱动的技术时间线与证据范围。
+- `docs/learning/code-reading.md` — 五条关键业务链的代码阅读路线。
+- `docs/learning/diagrams/` — 系统架构、数据流、视觉、状态机、UART 和调用链 Mermaid 源图。
+- `docs/learning/site/index.html` — 可离线打开的导航、自测和 localStorage 学习进度入口。
+- `docs/learning/slides.md` — Marp 兼容的逐页复习/汇报材料。
+
 - `vision/knife/README.md` — 刀具识别安装、启动和板端验收。
 - `docs/reference/perception/knife.md` — 刀具模块架构、设计和测试。
 - `docs/reference/perception/knife-reality.md` — 5张实拍图手写测试记录。

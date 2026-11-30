@@ -42,11 +42,11 @@ x86 主机上直接装即可；aarch64 上 PyPI 通常没有预编译 wheel，�
 
 人脸库存储在本地 `face_db.npz`，**不入库**（见 `.gitignore`），每台机器需要自行注册。两种方式：
 
-方式一，离线批量注册（适合已有照片）。目录结构为 `root_dir/姓名/*.jpg`。赛题 10 人底库在仓库 [`data/faces/`](../../data/faces/)（身份名为 `1` … `10`）：
+方式一，离线批量注册（适合已有照片）。目录结构为 `root_dir/姓名/*.jpg`。赛题 10 人底库是板端运行时私有数据，不随仓库提交（身份名为 `1` … `10`）；请按本机实际路径准备：
 
 ```bash
-.venv/bin/python engine.py register ../../data/faces face_db.npz --det_size 640
-# data/faces/
+.venv/bin/python engine.py register /path/to/private/face_db_source face_db.npz --det_size 640
+# /path/to/private/face_db_source/
 # ├── 1/1.jpg
 # ├── 2/2.jpg
 # └── ...

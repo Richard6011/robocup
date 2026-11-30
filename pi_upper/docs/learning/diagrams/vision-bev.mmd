@@ -1,0 +1,13 @@
+flowchart TB
+  image["前视图像"]
+  model["YOLO11n-seg<br/>640×640 / NPU"]
+  mask["原图道路 mask"]
+  homography["H_img_to_bev<br/>四点或外参生成"]
+  bev["BEV 栅格<br/>x_min..x_max, y_min..y_max"]
+  prior["RoadWidthPrior<br/>0.14..0.32 m 配置"]
+  center["中心线"]
+  smooth["CenterlineSmoother<br/>EMA"]
+  junction["Junction classifier<br/>侧向开口/前方走廊"]
+  image --> model --> mask --> homography --> bev
+  bev --> prior --> center --> smooth
+  bev --> junction

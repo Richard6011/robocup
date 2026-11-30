@@ -1,0 +1,17 @@
+sequenceDiagram
+  participant P as Python road_follow
+  participant V as uart_vel
+  participant S as uart::Session
+  participant M as STM32（外部）
+  P->>V: "0.080 -0.120\n"
+  V->>S: SetVelocity(v, omega)
+  S->>M: 55 AA 12 08 payload CRC8
+  M-->>S: ODOM/IMU/STATUS
+  S-->>V: "ODOM x y yaw ...\n"
+  P->>V: "turn right\n"
+  V->>S: RequestMotionAction
+  S->>M: MOTION_ACTION
+  M-->>S: ACK
+  M-->>S: MOTION_RESULT
+  S-->>V: TURN_DONE / TURN_FAIL
+  V-->>P: 文本事件

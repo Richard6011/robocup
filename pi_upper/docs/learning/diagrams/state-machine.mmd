@@ -1,0 +1,20 @@
+stateDiagram-v2
+  [*] --> follow
+  follow --> approach: 侧向开口锁存
+  approach --> align: 交接前方向检查
+  align --> heading_hold: 稳定帧满足/可选锚定
+  heading_hold --> arrived: ODOM 完成末段
+  arrived --> stopping: 提交下一动作
+  stopping --> stopped: STOP_DONE
+  stopped --> turning: left/right
+  stopped --> follow: straight / reacquire
+  turning --> reacquire: TURN_DONE
+  reacquire --> follow: 连续有效帧
+  follow --> backing: 障碍确认
+  backing --> replanning: 回到 from_node
+  replanning --> follow: RouteAgent 给出新边
+  approach --> fault: 超时/视觉不安全
+  heading_hold --> fault: ODOM 失效
+  turning --> fault: TURN_FAIL
+  backing --> fault: 倒车失败
+  fault --> [*]

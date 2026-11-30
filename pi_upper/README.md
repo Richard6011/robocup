@@ -277,6 +277,7 @@ bash gui/run.sh
 
 ## 文档入口
 
+- [`docs/learning/README.md`](docs/learning/README.md)：基于当前源码的机器人技术学习系统（含审计、代码阅读路线、图解、练习和离线门户）
 - [`docs/doc_layout.md`](docs/doc_layout.md)：文档地图
 - [`docs/nav.md`](docs/nav.md)：导航与障碍重规划设计
 - [`docs/architecture/overview.md`](docs/architecture/overview.md)：总体架构

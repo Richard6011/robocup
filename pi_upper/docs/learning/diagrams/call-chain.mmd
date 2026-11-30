@@ -1,0 +1,16 @@
+flowchart TD
+  main["road_follow.__main__.main/_run"] --> stream["OrderedSegmentStream.read"]
+  stream --> seg["RoadSegmenter.mask"]
+  seg --> decode["decode_road_mask"]
+  main --> pipe["command_from_mask_with_diagnostics"]
+  pipe --> ipm["make_ipm / Ipm.warp_to_bev"]
+  pipe --> prior["extract_centerline_with_width_prior"]
+  prior --> smooth["CenterlineSmoother.update"]
+  pipe --> follow["command_from_centerline"]
+  main --> junc["classify_junction + JunctionTracker"]
+  main --> route["step_route_arrival / handoff_arrival"]
+  route --> agent["RouteAgent.node_reached"]
+  main --> write["write_velocity"]
+  write --> bridge["uart_vel stdin"]
+  bridge --> session["Session::Poll / SetVelocity"]
+

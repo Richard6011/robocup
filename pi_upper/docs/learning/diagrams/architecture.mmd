@@ -1,0 +1,22 @@
+flowchart TB
+  subgraph py["Python 主链路：navigation/road_follow"]
+    cam["OpenCV UVC 相机"]
+    seg["RoadSegmenter / OrderedSegmentStream"]
+    geom["IPM + BEV + 中心线"]
+    ctrl["Pure Pursuit + 路口/障碍状态机"]
+    agent["RouteAgent / 拓扑状态"]
+  end
+  subgraph cpp["C++ 工具与库"]
+    bridge["uart_vel 文本桥"]
+    sess["uart::Session"]
+    proto["uart_proto：frame/codec/crc8"]
+    servo["servo_cli / sysfs PWM"]
+  end
+  gui["PySide6 GUI：调试预览与识别客户端"]
+  mcu["STM32 外部工程：电机/编码器/IMU/RFID"]
+  cam --> seg --> geom --> ctrl --> bridge --> sess --> proto --> mcu
+  agent --> ctrl
+  mcu --> sess
+  gui -.独立调试/采集.-> cam
+  gui -.识别 HTTP 客户端.-> gui
+  servo -.独立硬件工具.-> mcu
